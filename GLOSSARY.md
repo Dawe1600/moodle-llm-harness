@@ -33,8 +33,12 @@ The capability that resolves a Question into a validated Answer using a Subject 
 _Avoid_: AI handler, backend
 
 **AI Engine**:
-The external service or command-line tool that supplies the model the Solver talks to: agy (Antigravity CLI), Claude Code, or the Gemini API. The user chooses the AI Engine during a session.
+The external service or command-line tool that supplies the model the Solver talks to: agy (Antigravity CLI), Claude Code, or the Gemini API. The user chooses the AI Engine during a session; the last choice is remembered between runs.
 _Avoid_: Backend, transport, provider
+
+**Remembered Choice**:
+The last AI Engine and Claude model the user picked, kept between runs so the next start uses them unless `--backend` overrides the AI Engine.
+_Avoid_: Saved settings, preferences
 
 **Auto Mode**:
 The continuous solving loop that resolves every Question on the current Quiz Page and advances until the final submission screen or user interruption.

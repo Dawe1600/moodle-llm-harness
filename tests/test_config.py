@@ -7,6 +7,7 @@ import pytest
 
 from moodle_quiz_solver.config import (
     CLAUDE_DEFAULT_MODEL,
+    CLAUDE_OPUS_MODEL,
     AppConfig,
     load_config,
     resolve_backend_switch,
@@ -14,6 +15,7 @@ from moodle_quiz_solver.config import (
     with_backend,
 )
 from moodle_quiz_solver.exceptions import ConfigurationError
+from moodle_quiz_solver.runtime_state import RememberedChoice
 
 TEST_MOODLE_URL = "https://moodle.test/login/index.php"
 BASE_ENV = {"MOODLE_URL": TEST_MOODLE_URL}
@@ -720,3 +722,54 @@ def test_claude_model_is_global_and_survives_profile_change(tmp_path: Path) -> N
     assert switched.claude_model == "claude-opus-5-5"
     agy = with_model(replace(opus, backend="agy"), "gem-x")
     assert agy.model_override == "gem-x" and agy.claude_model == "claude-opus-5-5"
+
+
+def _config(tmp_path: Path, cli_args: list[str] | None = None) -> AppConfig:
+    return load_config(
+        profiles_path=tmp_path / "missing.json",
+        env_path=tmp_path / ".env",
+        env=BASE_ENV,
+        cli_args=cli_args or [],
+    )
+
+
+def _which_all(name: str) -> str | None:
+    return f"/usr/bin/{name}"
+
+
+def test_cli_backend_flag_beats_remembered_choice(tmp_path: Path) -> None:
+    notes: list[str] = []
+    selection = select_runtime(
+        _config(tmp_path, ["--backend", "agy"]),
+        which=_which_all,
+        has_genai=False,
+        remembered=RememberedChoice(backend="claude"),
+        on_note=notes.append,
+    )
+    assert selection.backend == "agy"
+    assert notes == []
+
+
+def test_remembered_choice_beats_default_order_and_sets_claude_model(tmp_path: Path) -> None:
+    selection = select_runtime(
+        _config(tmp_path),
+        which=_which_all,
+        has_genai=False,
+        remembered=RememberedChoice(backend="claude", claude_model=CLAUDE_OPUS_MODEL),
+    )
+    assert selection.backend == "claude"
+    assert selection.claude_bin == "/usr/bin/claude"
+    assert selection.active_model == CLAUDE_OPUS_MODEL
+
+
+def test_unavailable_remembered_backend_falls_back_with_note(tmp_path: Path) -> None:
+    notes: list[str] = []
+    selection = select_runtime(
+        _config(tmp_path),
+        which=lambda name: "/usr/bin/agy" if name == "agy" else None,
+        has_genai=False,
+        remembered=RememberedChoice(backend="claude"),
+        on_note=notes.append,
+    )
+    assert selection.backend == "agy"
+    assert len(notes) == 1 and "claude" in notes[0] and "agy" in notes[0]

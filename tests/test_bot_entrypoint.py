@@ -1454,3 +1454,62 @@ def test_bot_main_claude_model_menu_offers_sonnet_opus_and_custom(
     assert calls == ["claude-opus-5-5", "c-x"]
     joined = "\n".join(logs)
     assert "claude-sonnet-5-5" in joined and "claude-opus-5-5" in joined
+
+
+def test_bot_main_remembers_backend_and_claude_model_across_restarts(
+    tmp_path: Path,
+    monkeypatch: pytest.MonkeyPatch,
+) -> None:
+    (tmp_path / "profiles.json").write_text(
+        json.dumps({"matma": {"name": "M", "model": "m-agy", "system_prompt": "S."}}),
+        encoding="utf-8",
+    )
+    monkeypatch.chdir(tmp_path)
+    monkeypatch.setattr("shutil.which", lambda name: f"/usr/bin/{name}")
+    monkeypatch.delenv("GEMINI_API_KEY", raising=False)
+    state_path = tmp_path / "cache" / "state.json"
+
+    class _Page:
+        def is_open(self) -> bool:
+            return True
+
+    @contextmanager
+    def _open(start_url: str | None = None) -> Iterator[_Page]:
+        yield _Page()
+
+    class _FakeTransport:
+        def __init__(self, **kwargs: object) -> None:
+            pass
+
+        def reset_session(self) -> None:
+            pass
+
+    monkeypatch.setattr(bot, "open_quiz_page", _open)
+    monkeypatch.setattr(bot, "AgyTransport", _FakeTransport)
+    monkeypatch.setattr(bot, "ClaudeTransport", _FakeTransport)
+
+    def _run(argv: list[str], commands: list[str]) -> list[str]:
+        it = iter(commands)
+        logs: list[str] = []
+        assert bot.main(argv, input_fn=lambda _: next(it), output_fn=logs.append, state_path=state_path) == 0
+        return logs
+
+    # Start with --backend agy saves the choice.
+    _run(["--backend", "agy"], ["q"])
+    assert json.loads(state_path.read_text(encoding="utf-8"))["backend"] == "agy"
+
+    # Switch engine to claude and model to Opus in the plain CLI.
+    _run([], ["b", "2", "m", "2", "q"])
+    assert json.loads(state_path.read_text(encoding="utf-8")) == {
+        "backend": "claude",
+        "claude_model": "claude-opus-5-5",
+    }
+
+    # Restart: claude with Opus is active.
+    logs = _run([], ["q"])
+    assert any("claude" in line and "claude-opus-5-5" in line for line in logs)
+
+    # Remembered claude unavailable: fallback to agy with a note, no crash.
+    monkeypatch.setattr("shutil.which", lambda name: "/usr/bin/agy" if name == "agy" else None)
+    logs = _run([], ["q"])
+    assert any("claude" in line and "niedostępny" in line for line in logs)

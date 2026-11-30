@@ -40,6 +40,12 @@ from moodle_quiz_solver.config import (
 from moodle_quiz_solver.domain import BackendKind, SubjectProfile
 from moodle_quiz_solver.exceptions import ConfigurationError, QuizPageError
 from moodle_quiz_solver.quiz_page import QuizPage, open_quiz_page
+from moodle_quiz_solver.runtime_state import (
+    RememberedChoice,
+    default_state_path,
+    load_remembered_choice,
+    save_remembered_choice,
+)
 from moodle_quiz_solver.solver import (
     AgyTransport,
     ClaudeTransport,
@@ -614,16 +620,34 @@ def main(
     *,
     input_fn: Callable[[str], str] = input,
     output_fn: Callable[[str], None] = print,
+    state_path: Path | None = None,
 ) -> int:
     """Run Moodle Quiz Solver: Textual dashboard on a TTY, plain-text CLI otherwise.
 
-    Injected input_fn/output_fn always select the plain-text CLI.
+    Injected input_fn/output_fn always select the plain-text CLI. `state_path` overrides
+    where the Remembered Choice (last AI Engine and Claude model) is kept.
     """
     use_tui = input_fn is input and output_fn is print and _stdio_is_tty()
+    resolved_state_path = state_path if state_path is not None else default_state_path()
+
+    def remember(selection: RuntimeSelection) -> None:
+        """Persist the active AI Engine and Claude model; a failed write never stops the session."""
+        choice = RememberedChoice(backend=selection.backend, claude_model=selection.claude_model)
+        try:
+            save_remembered_choice(resolved_state_path, choice)
+        except OSError:
+            pass
+
+    startup_notes: list[str] = []
     try:
         config = load_config(cli_args=argv)
         selection = select_runtime(
-            config, which=shutil.which, input_fn=input_fn, output_fn=output_fn
+            config,
+            which=shutil.which,
+            input_fn=input_fn,
+            output_fn=output_fn,
+            remembered=load_remembered_choice(resolved_state_path),
+            on_note=startup_notes.append,
         )
         tui_cancellation = InMemoryCancellation()
         cancellation: Cancellation = tui_cancellation if use_tui else TerminalCancellation()
@@ -631,6 +655,9 @@ def main(
     except ConfigurationError as exc:
         output_fn(f"BŁĄD: {exc}")
         return 1
+
+    if config.cli_backend is not None:
+        remember(selection)
 
     if use_tui:
         return run_tui(
@@ -640,6 +667,8 @@ def main(
                 opener=open_quiz_page,
                 solver_builder=_rebuild_solver,
                 cancellation=tui_cancellation,
+                selection_saver=remember,
+                startup_notes=tuple(startup_notes),
             )
         )
 
@@ -657,6 +686,8 @@ def main(
         renderer=renderer,
     )
     renderer.clear()
+    for note in startup_notes:
+        renderer.render_message(f"UWAGA: {note}")
     if browser.open():
         renderer.render_message("Zaloguj się i wejdź do quizu.")
 
@@ -692,6 +723,7 @@ def main(
                 )
                 if switched is not None:
                     selection, solver = switched
+                    remember(selection)
                 continue
             if cmd in ("r", "reset"):
                 solver.reset_session()

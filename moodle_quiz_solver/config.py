@@ -11,7 +11,7 @@ import tempfile
 from collections.abc import Callable, Mapping, Sequence
 from dataclasses import dataclass, replace
 from pathlib import Path
-from typing import Any, NoReturn, cast
+from typing import TYPE_CHECKING, Any, NoReturn, cast
 
 from dotenv import dotenv_values
 
@@ -21,6 +21,9 @@ from moodle_quiz_solver.domain import (
     SubjectProfile,
 )
 from moodle_quiz_solver.exceptions import ConfigurationError
+
+if TYPE_CHECKING:
+    from moodle_quiz_solver.runtime_state import RememberedChoice
 
 MOODLE_URL_PLACEHOLDER_MARKER = "twoja-uczelnia"
 DEFAULT_AGY_MODEL = "gemini-4-hydrogen-medium"
@@ -467,8 +470,15 @@ def select_runtime(
     has_genai: bool | None = None,
     input_fn: Callable[[str], str] = input,
     output_fn: Callable[[str], None] = print,
+    remembered: RememberedChoice | None = None,
+    on_note: Callable[[str], None] = lambda _note: None,
 ) -> RuntimeSelection:
-    """Resolve the active AI backend and Subject Profile from config and environment."""
+    """Resolve the active AI backend and Subject Profile from config and environment.
+
+    AI Engine precedence: `--backend` flag, then the remembered engine, then the default
+    order agy -> claude -> api. An unavailable remembered engine falls back to the default
+    order and reports it through `on_note`; an unavailable `--backend` is an error.
+    """
     del input_fn, output_fn
     if config.cli_profile is not None and config.cli_profile not in config.profiles:
         available = ", ".join(config.profiles.keys())
@@ -480,6 +490,20 @@ def select_runtime(
     genai_available = _is_genai_installed() if has_genai is None else has_genai
     claude_bin = which("claude")
     backend, cli_bin = _select_backend(config, agy_bin, genai_available, claude_bin)
+    remembered_backend = remembered.backend if remembered else None
+    if config.cli_backend is None and remembered_backend and remembered_backend != backend:
+        try:
+            backend, cli_bin = _select_backend(
+                replace(config, cli_backend=remembered_backend),
+                agy_bin,
+                genai_available,
+                claude_bin,
+            )
+        except ConfigurationError:
+            on_note(
+                f"Zapamiętany silnik '{remembered_backend}' jest niedostępny – "
+                f"używam silnika '{backend}'."
+            )
     profile = _select_profile(config)
 
     selection = RuntimeSelection(
@@ -489,6 +513,8 @@ def select_runtime(
         moodle_url=config.moodle_url,
         gemini_api_key=config.gemini_api_key,
     )
+    if remembered and remembered.claude_model:
+        selection = replace(selection, claude_model=remembered.claude_model)
     return with_backend(selection, backend, cli_bin)
 
 

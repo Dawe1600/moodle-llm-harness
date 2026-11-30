@@ -68,6 +68,7 @@ SolverBuilder = Callable[[RuntimeSelection, Cancellation], Solver]
 ProfilesLoader = Callable[[], dict[str, SubjectProfile]]
 ProfilesSaver = Callable[[Mapping[str, SubjectProfile]], Path]
 BackendResolver = Callable[[BackendKind, AppConfig], tuple[BackendKind, str | None]]
+SelectionSaver = Callable[[RuntimeSelection], None]
 
 _CUSTOM_MODEL = "__custom_model__"
 _EDIT_PROFILE = "__edit_profile__"
@@ -78,6 +79,11 @@ def _default_backend_resolver(
     target: BackendKind, config: AppConfig
 ) -> tuple[BackendKind, str | None]:
     return resolve_backend_switch(target, config)
+
+
+def _ignore_selection(_selection: RuntimeSelection) -> None:
+    pass
+
 
 HELP_ENTRIES: tuple[tuple[str, str], ...] = (
     ("Enter/a", "Tryb AUTO – rozwiązuje kolejne strony quizu"),
@@ -111,6 +117,10 @@ class TuiSession:
     backend_resolver: BackendResolver = field(default=_default_backend_resolver)
     profiles_saver: ProfilesSaver = field(default=save_profiles)
     materials_root: Path = field(default_factory=Path.cwd)
+    # Persists the Remembered Choice after every selection change (bot.py writes state.json).
+    selection_saver: SelectionSaver = field(default=_ignore_selection)
+    # Notes from runtime selection (e.g. remembered AI Engine unavailable), logged on start.
+    startup_notes: tuple[str, ...] = ()
 
 
 class SessionSidebar(Static):
@@ -229,6 +239,8 @@ class DashboardApp(App[int]):
 
     def on_mount(self) -> None:
         self.refresh_sidebar()
+        for note in self._session.startup_notes:
+            self.log_activity(note)
         self.run_worker(self._open_browser(), exclusive=True, group="browser")
         self.start_session_warm_up()
 
@@ -386,6 +398,7 @@ class DashboardApp(App[int]):
     def _apply_selection(self, selection: RuntimeSelection, message: str) -> None:
         self._session.selection = selection
         self.solver = self._session.solver_builder(selection, self._session.cancellation)
+        self._session.selection_saver(selection)
         self.log_activity(message)
         self.start_session_warm_up()
         self.refresh_sidebar()

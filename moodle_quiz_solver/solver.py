@@ -285,14 +285,15 @@ class Solver:
         self._transport.reset_session()
 
 
-def _app_cache_dir() -> Path:
+def app_cache_dir() -> Path:
+    """Per-user app cache directory (`%LOCALAPPDATA%` or `~/.cache`, then `moodle-llm-harness`)."""
     base = os.environ.get("LOCALAPPDATA") or str(Path.home() / ".cache")
     return Path(base) / "moodle-llm-harness"
 
 
 def default_agy_home() -> Path:
     """Persistent private agy home used for Agy Isolation (outside the repo)."""
-    return _app_cache_dir() / "agy-home"
+    return app_cache_dir() / "agy-home"
 
 
 def _terminate_process(proc: Any) -> None:
@@ -617,7 +618,7 @@ class AgyTransport(SessionCliTransport):
 
 def default_claude_workdir() -> Path:
     """Empty private working directory for Claude Code calls (outside the repo)."""
-    return _app_cache_dir() / "claude-workdir"
+    return app_cache_dir() / "claude-workdir"
 
 
 _CLAUDE_TOOLS: tuple[str, ...] = ("Read", "Glob", "Grep")

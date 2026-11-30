@@ -265,6 +265,8 @@ async def test_backend_modal_offers_three_engines_and_switch_to_claude_rewarms(
     transports: list[_WarmableTransport] = []
     session = _warm_session(tmp_path, transports)
     session.backend_resolver = lambda target, _config: (target, f"/usr/bin/{target}")
+    saved: list[tuple[str, str]] = []
+    session.selection_saver = lambda sel: saved.append((sel.backend, sel.claude_model))
     app = DashboardApp(session)
 
     async with app.run_test() as pilot:
@@ -284,6 +286,7 @@ async def test_backend_modal_offers_three_engines_and_switch_to_claude_rewarms(
         await pilot.pause()
         sel = app._session.selection
         assert (sel.backend, sel.claude_bin) == ("claude", "/usr/bin/claude")
+        assert saved == [("claude", "claude-sonnet-5-5")]
         assert [t.warm_ups for t in transports] == [1, 1]
         sidebar = str(app.query_one(SessionSidebar).render())
         assert "Silnik AI: claude" in sidebar and "claude-sonnet-5-5" in sidebar
@@ -327,3 +330,13 @@ async def test_claude_model_menu_switches_model_rewarms_and_survives_profile_cha
         await app.workers.wait_for_complete()
         await pilot.pause()
         assert app._session.selection.claude_model == "claude-opus-5-5"
+
+
+async def test_startup_notes_are_logged_to_activity_stream(tmp_path: Path) -> None:
+    transports: list[_WarmableTransport] = []
+    session = _warm_session(tmp_path, transports)
+    session.startup_notes = ("Zapamiętany silnik niedostępny.",)
+    app = DashboardApp(session)
+    async with app.run_test():
+        await app.workers.wait_for_complete()
+        assert "Zapamiętany silnik niedostępny." in app.query_one(ActivityStream).entries

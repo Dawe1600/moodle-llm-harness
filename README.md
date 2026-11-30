@@ -93,7 +93,13 @@ AI Engine `claude` uruchamia `claude -p` domyślnie na modelu Sonnet 5.5 (`claud
 - wywołania nie ładują Twoich serwerów MCP, hooków, pluginów, ustawień ani `CLAUDE.md` (`--setting-sources ""`, `--strict-mcp-config`) i startują w pustym katalogu roboczym w cache aplikacji. `HOME` zostaje prawdziwy, więc działa logowanie z subskrypcji, bez klucza API;
 - ESC przerywa trwające wywołanie i zabija proces `claude`.
 
-**Wybór modelu Claude:** przy aktywnym silniku `claude` klawisz `m` (w panelu i w trybie bez TUI) oferuje Sonnet 5.5 (`claude-sonnet-5-5`, domyślny), Opus 5.5 (`claude-opus-5-5`) albo wpisanie własnego identyfikatora; modele Gemini z profili nie są tu pokazywane. Przy Opusie bot dodaje `--fallback-model claude-sonnet-5-5`, więc przy przeciążeniu Opusa Claude Code przełączy się na Sonneta. Model Claude jest globalny dla sesji: nie jest zapisywany w `profiles.json` i nie zmienia się przy zmianie profilu przedmiotu (pole `model` profilu dalej służy `agy`, a `fallback_models` trybowi `api`). Zmiana modelu buduje solver od nowa i rozgrzewa sesję AI w tle; aktywny model widać w panelu statusu.
+**Wybór modelu Claude:** przy aktywnym silniku `claude` klawisz `m` (w panelu i w trybie bez TUI) oferuje Sonnet 5.5 (`claude-sonnet-5-5`, domyślny), Opus 5.5 (`claude-opus-5-5`) albo wpisanie własnego identyfikatora; modele Gemini z profili nie są tu pokazywane. Przy Opusie bot dodaje `--fallback-model claude-sonnet-5-5`, więc przy przeciążeniu Opusa Claude Code przełączy się na Sonneta. Model Claude nie należy do profilu: nie jest zapisywany w `profiles.json`, nie zmienia się przy zmianie profilu przedmiotu i jest zapamiętywany między uruchomieniami (patrz [Zapamiętywanie wyboru](#zapamiętywanie-wyboru-silnika-i-modelu-claude); własny identyfikator obowiązuje tylko do końca sesji, po restarcie wraca Sonnet 5.5). Pole `model` profilu dalej służy `agy`, a `fallback_models` trybowi `api`. Zmiana modelu buduje solver od nowa i rozgrzewa sesję AI w tle; aktywny model widać w panelu statusu.
+
+### Zapamiętywanie wyboru silnika i modelu Claude
+
+Bot pamięta między uruchomieniami ostatnio wybrany silnik AI i model Claude w pliku `state.json` w katalogu cache aplikacji (`%LOCALAPPDATA%\moodle-llm-harness` na Windows, `~/.cache/moodle-llm-harness` na Linuksie i macOS, obok domowego katalogu `agy`). Plik zapisuje się przy każdej zmianie silnika lub modelu Claude (w panelu i w trybie bez TUI) oraz przy starcie z flagą `--backend`.
+
+Przy starcie silnik wybierany jest w kolejności: flaga `--backend` → zapamiętany silnik → domyślna kolejność `agy` → `claude` → `api`. Jeśli zapamiętany silnik jest niedostępny, bot startuje na pierwszym dostępnym i wypisuje notkę w logu aktywności. Usunięcie lub uszkodzenie `state.json` przywraca ustawienia domyślne.
 
 ---
 
@@ -112,7 +118,7 @@ AI Engine `claude` uruchamia `claude -p` domyślnie na modelu Sonnet 5.5 (`claud
      source venv/bin/activate
      python bot.py
      ```
-2. Bot automatycznie wybierze domyślny silnik AI (kolejność `agy` → `claude` → `api`) oraz pierwszy profil z `profiles.json` i od razu uruchomi przeglądarkę Chromium, wyświetlając w terminalu panel statusu (`rich`).
+2. Bot automatycznie wybierze silnik AI (ostatnio używany, a za pierwszym razem w kolejności `agy` → `claude` → `api`) oraz pierwszy profil z `profiles.json` i od razu uruchomi przeglądarkę Chromium, wyświetlając w terminalu panel statusu (`rich`).
 3. W otwartym oknie Chromium zaloguj się na Moodle i przejdź na pierwszą stronę wybranego quizu.
 4. Sterowanie w terminalu:
    - **`Enter`**: Włącza tryb `AUTO` (bot rozwiązuje pytania na stronie i sam klika `Następna strona` aż do ekranu `Zapisz podejście`).
