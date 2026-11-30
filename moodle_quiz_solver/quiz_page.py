@@ -60,6 +60,8 @@ class QuestionWaitingQuizPage(QuizPage, Protocol):
 
 
 _QUESTION_SELECTOR = ".que"
+# Moodle renders "Pytanie info" text blocks as `.que.description`; they have no answer controls.
+_INFO_ITEM_CLASS = "description"
 _POLL_SLICE_MS = 250
 _CONTINUE_ATTEMPT_LABELS = ("Kontynuuj ostatnie podejście", "Continue your attempt")
 _START_ATTEMPT_LABELS = (
@@ -195,7 +197,12 @@ class PlaywrightQuizPage:
             containers = self._page.locator(".que")
             questions: list[Question] = []
             for idx in range(containers.count()):
-                questions.append(self._extract_question(idx, containers.nth(idx)))
+                container = containers.nth(idx)
+                classes = (container.get_attribute("class") or "").split()
+                if _INFO_ITEM_CLASS in classes:
+                    continue
+                # Keep the DOM index so apply_answer targets the same `.que` container.
+                questions.append(self._extract_question(idx, container))
             return questions
 
     def apply_answer(self, question: Question, answer: Answer) -> None:
