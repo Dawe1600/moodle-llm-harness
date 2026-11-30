@@ -10,6 +10,7 @@ import subprocess
 import tempfile
 import threading
 import time
+from abc import ABC, abstractmethod
 from collections.abc import Callable, Mapping, Sequence
 from dataclasses import dataclass
 from pathlib import Path
@@ -300,62 +301,57 @@ def _terminate_process(proc: Any) -> None:
         pass
 
 
-class AgyTransport:
-    """ModelTransport adapter for the `agy` CLI subprocess."""
+class SessionCliTransport(ABC):
+    """Shared base for CLI AI Engines that keep a conversation (session) between calls.
+
+    Owns the engine-agnostic parts: subprocess launch with cancellation polling, the lock
+    serializing Session Warm-up vs. solve, the epoch invalidating results after
+    `reset_session`, temp images, and one session-less retry. Subclasses only build the
+    command, supply process kwargs (env/cwd) and parse the JSON envelope.
+    """
+
+    # Engine name used in error messages, e.g. "<label> failed: ...".
+    engine_label: str
+    # Name of the envelope field carrying the session id to resume.
+    session_id_field: str
 
     def __init__(
         self,
         *,
-        agy_bin: str,
-        model: str,
         cancellation: Cancellation | None = None,
-        home_dir: Path | None = None,
         popen_fn: Callable[..., Any] = subprocess.Popen,
         sleep_fn: Callable[[float], None] = time.sleep,
         poll_interval: float = 0.15,
     ) -> None:
-        self._agy_bin = agy_bin
-        self._model = model
         self._cancellation = cancellation
         self._popen = popen_fn
         self._sleep = sleep_fn
         self._poll_interval = poll_interval
-        # Agy Isolation: a private home keeps the user's agy MCP servers, hooks and plugins
-        # (which cost ~35 s per call) out of quiz calls; it must persist for --conversation.
-        self._home_dir = home_dir
-        self._conversation_id: str | None = None
-        # Serializes agy calls (warm-up vs. solve); the epoch invalidates in-flight results.
+        self._session_id: str | None = None
+        # Serializes CLI calls (warm-up vs. solve); the epoch invalidates in-flight results.
         self._call_lock = threading.Lock()
         self._epoch = 0
 
-    def reset_session(self) -> None:
-        """Clear the preserved conversation_id and discard any in-flight session result."""
-        self._epoch += 1
-        self._conversation_id = None
+    # --- subclass hooks -------------------------------------------------------------
 
-    def _acquire_call_lock(self) -> None:
-        timeout = max(self._poll_interval, 0.01)
-        while not self._call_lock.acquire(timeout=timeout):
-            _check_cancelled(self._cancellation)
+    @abstractmethod
+    def _build_cmd(
+        self,
+        request: TransportRequest,
+        *,
+        prompt: str,
+        temp_dir: Path | None,
+        session_id: str | None,
+    ) -> list[str]:
+        """Return the full CLI command (with session resume flag when `session_id` is set)."""
 
-    def warm_up(self, request: TransportRequest) -> str:
-        """Session Warm-up: start a fresh conversation that reads the session context."""
-        self._acquire_call_lock()
-        try:
-            epoch = self._epoch
-            returncode, stdout, stderr = self._run_once(
-                request,
-                image_paths=[],
-                temp_dir=None,
-                conversation_id=None,
-                prompt_label="",
-            )
-            if returncode != 0:
-                detail = stderr.strip() or f"exit code {returncode}"
-                raise SolverError(f"agy CLI warm-up failed: {detail}")
-            return self._extract_envelope_payload(stdout, epoch=epoch)
-        finally:
-            self._call_lock.release()
+    def _process_kwargs(self) -> dict[str, Any]:
+        """Extra Popen kwargs (e.g. env, cwd) for engine isolation."""
+        return {}
+
+    @abstractmethod
+    def _parse_payload(self, envelope: Mapping[str, Any]) -> str:
+        """Return the answer payload from a decoded JSON envelope."""
 
     def _build_prompt(
         self,
@@ -383,13 +379,180 @@ class AgyTransport:
         parts.append(prompt_label + request.prompt)
         return "\n\n".join(parts)
 
+    # --- shared machinery -----------------------------------------------------------
+
+    def reset_session(self) -> None:
+        """Clear the preserved session id and discard any in-flight session result."""
+        self._epoch += 1
+        self._session_id = None
+
+    def _acquire_call_lock(self) -> None:
+        timeout = max(self._poll_interval, 0.01)
+        while not self._call_lock.acquire(timeout=timeout):
+            _check_cancelled(self._cancellation)
+
+    def warm_up(self, request: TransportRequest) -> str:
+        """Session Warm-up: start a fresh session that reads the session context."""
+        self._acquire_call_lock()
+        try:
+            epoch = self._epoch
+            returncode, stdout, stderr = self._run_once(
+                request,
+                image_paths=[],
+                temp_dir=None,
+                session_id=None,
+                prompt_label="",
+            )
+            self._raise_on_failure(returncode, stderr, action="warm-up failed")
+            return self._extract_envelope_payload(stdout, epoch=epoch)
+        finally:
+            self._call_lock.release()
+
+    def _raise_on_failure(self, returncode: int, stderr: str, *, action: str) -> None:
+        if returncode != 0:
+            detail = stderr.strip() or f"exit code {returncode}"
+            raise SolverError(f"{self.engine_label} {action}: {detail}")
+
+    def _run_once(
+        self,
+        request: TransportRequest,
+        *,
+        image_paths: list[Path],
+        temp_dir: Path | None,
+        session_id: str | None,
+        prompt_label: str = _QUESTION_LABEL,
+    ) -> tuple[int, str, str]:
+        _check_cancelled(self._cancellation)
+
+        prompt = self._build_prompt(
+            request,
+            image_paths=image_paths,
+            include_session_context=session_id is None,
+            prompt_label=prompt_label,
+        )
+        cmd = self._build_cmd(
+            request,
+            prompt=prompt,
+            temp_dir=temp_dir,
+            session_id=session_id,
+        )
+        try:
+            proc = self._popen(
+                cmd,
+                stdout=subprocess.PIPE,
+                stderr=subprocess.PIPE,
+                text=True,
+                encoding="utf-8",
+                **self._process_kwargs(),
+            )
+        except OSError as exc:
+            raise SolverError(f"Failed to launch {self.engine_label}: {exc}") from exc
+
+        while proc.poll() is None:
+            if self._cancellation is not None and self._cancellation.is_cancelled():
+                _terminate_process(proc)
+                self._cancellation.raise_if_cancelled()
+            self._sleep(self._poll_interval)
+
+        _check_cancelled(self._cancellation)
+
+        stdout, stderr = proc.communicate()
+        return int(proc.returncode), str(stdout or ""), str(stderr or "")
+
+    def _extract_envelope_payload(self, stdout: str, *, epoch: int) -> str:
+        try:
+            envelope = json.loads(stdout)
+        except json.JSONDecodeError as exc:
+            raise SolverError(f"Failed to parse {self.engine_label} JSON envelope: {exc}") from exc
+
+        if not isinstance(envelope, Mapping):
+            raise SolverError(f"{self.engine_label} envelope must be a JSON object.")
+
+        new_session_id = envelope.get(self.session_id_field)
+        if isinstance(new_session_id, str) and new_session_id and epoch == self._epoch:
+            self._session_id = new_session_id
+        return self._parse_payload(envelope)
+
+    def generate(self, request: TransportRequest) -> str:
+        """Invoke the CLI with scoped temp images and retry once if a session errors.
+
+        Waits for an in-flight Session Warm-up so the CLI never runs twice in parallel.
+        """
+        self._acquire_call_lock()
+        try:
+            return self._generate_locked(request)
+        finally:
+            self._call_lock.release()
+
+    def _generate_locked(self, request: TransportRequest) -> str:
+        epoch = self._epoch
+        with tempfile.TemporaryDirectory(prefix="moodle_quiz_solver_") as tmp_dir:
+            tmp_path = Path(tmp_dir)
+            image_paths: list[Path] = []
+            for idx, img_bytes in enumerate(request.images):
+                img_path = tmp_path / f"image_{idx}.png"
+                img_path.write_bytes(img_bytes)
+                image_paths.append(img_path)
+
+            temp_dir = tmp_path if image_paths else None
+            used_session_id = self._session_id
+            returncode, stdout, stderr = self._run_once(
+                request,
+                image_paths=image_paths,
+                temp_dir=temp_dir,
+                session_id=used_session_id,
+            )
+
+            if returncode != 0 and used_session_id is not None:
+                self._session_id = None
+                returncode, stdout, stderr = self._run_once(
+                    request,
+                    image_paths=image_paths,
+                    temp_dir=temp_dir,
+                    session_id=None,
+                )
+
+            self._raise_on_failure(returncode, stderr, action="failed")
+
+            return self._extract_envelope_payload(stdout, epoch=epoch)
+
+
+class AgyTransport(SessionCliTransport):
+    """ModelTransport adapter for the `agy` CLI subprocess."""
+
+    engine_label = "agy CLI"
+    session_id_field = "conversation_id"
+
+    def __init__(
+        self,
+        *,
+        agy_bin: str,
+        model: str,
+        cancellation: Cancellation | None = None,
+        home_dir: Path | None = None,
+        popen_fn: Callable[..., Any] = subprocess.Popen,
+        sleep_fn: Callable[[float], None] = time.sleep,
+        poll_interval: float = 0.15,
+    ) -> None:
+        super().__init__(
+            cancellation=cancellation,
+            popen_fn=popen_fn,
+            sleep_fn=sleep_fn,
+            poll_interval=poll_interval,
+        )
+        self._agy_bin = agy_bin
+        self._model = model
+        # Agy Isolation: a private home keeps the user's agy MCP servers, hooks and plugins
+        # (which cost ~35 s per call) out of quiz calls; it must persist for --conversation.
+        self._home_dir = home_dir
+
     def _build_cmd(
         self,
         request: TransportRequest,
         *,
         prompt: str,
         temp_dir: Path | None,
-        conversation_id: str | None,
+        session_id: str | None,
     ) -> list[str]:
         schema_str = json.dumps(ANSWER_SCHEMA, ensure_ascii=False)
         cmd = [
@@ -413,58 +576,12 @@ class AgyTransport:
             temp_str = str(temp_dir)
             if temp_str not in seen_dirs:
                 cmd.extend(["--add-dir", temp_str])
-        if conversation_id:
-            cmd.extend(["--conversation", conversation_id])
+        if session_id:
+            cmd.extend(["--conversation", session_id])
         cmd.extend(["-p", prompt])
         return cmd
 
-    def _run_once(
-        self,
-        request: TransportRequest,
-        *,
-        image_paths: list[Path],
-        temp_dir: Path | None,
-        conversation_id: str | None,
-        prompt_label: str = _QUESTION_LABEL,
-    ) -> tuple[int, str, str]:
-        _check_cancelled(self._cancellation)
-
-        prompt = self._build_prompt(
-            request,
-            image_paths=image_paths,
-            include_session_context=conversation_id is None,
-            prompt_label=prompt_label,
-        )
-        cmd = self._build_cmd(
-            request,
-            prompt=prompt,
-            temp_dir=temp_dir,
-            conversation_id=conversation_id,
-        )
-        try:
-            proc = self._popen(
-                cmd,
-                stdout=subprocess.PIPE,
-                stderr=subprocess.PIPE,
-                text=True,
-                encoding="utf-8",
-                **self._isolation_kwargs(),
-            )
-        except OSError as exc:
-            raise SolverError(f"Failed to launch agy CLI: {exc}") from exc
-
-        while proc.poll() is None:
-            if self._cancellation is not None and self._cancellation.is_cancelled():
-                _terminate_process(proc)
-                self._cancellation.raise_if_cancelled()
-            self._sleep(self._poll_interval)
-
-        _check_cancelled(self._cancellation)
-
-        stdout, stderr = proc.communicate()
-        return int(proc.returncode), str(stdout or ""), str(stderr or "")
-
-    def _isolation_kwargs(self) -> dict[str, Any]:
+    def _process_kwargs(self) -> dict[str, Any]:
         """Private home (USERPROFILE/HOME) and an empty workspace dir for the agy process."""
         if self._home_dir is None:
             return {}
@@ -475,19 +592,7 @@ class AgyTransport:
         env["HOME"] = str(self._home_dir)
         return {"env": env, "cwd": str(workdir)}
 
-    def _extract_envelope_payload(self, stdout: str, *, epoch: int) -> str:
-        try:
-            envelope = json.loads(stdout)
-        except json.JSONDecodeError as exc:
-            raise SolverError(f"Failed to parse agy CLI JSON envelope: {exc}") from exc
-
-        if not isinstance(envelope, Mapping):
-            raise SolverError("agy CLI envelope must be a JSON object.")
-
-        new_conv_id = envelope.get("conversation_id")
-        if isinstance(new_conv_id, str) and new_conv_id and epoch == self._epoch:
-            self._conversation_id = new_conv_id
-
+    def _parse_payload(self, envelope: Mapping[str, Any]) -> str:
         structured = envelope.get("structured_output")
         if isinstance(structured, Mapping):
             return json.dumps(structured, ensure_ascii=False)
@@ -499,51 +604,6 @@ class AgyTransport:
             return response
 
         raise SolverError("agy CLI returned an empty response envelope.")
-
-    def generate(self, request: TransportRequest) -> str:
-        """Invoke `agy` CLI with scoped temp images and retry once if a session errors.
-
-        Waits for an in-flight Session Warm-up so agy never runs twice in parallel.
-        """
-        self._acquire_call_lock()
-        try:
-            return self._generate_locked(request)
-        finally:
-            self._call_lock.release()
-
-    def _generate_locked(self, request: TransportRequest) -> str:
-        epoch = self._epoch
-        with tempfile.TemporaryDirectory(prefix="moodle_quiz_solver_") as tmp_dir:
-            tmp_path = Path(tmp_dir)
-            image_paths: list[Path] = []
-            for idx, img_bytes in enumerate(request.images):
-                img_path = tmp_path / f"image_{idx}.png"
-                img_path.write_bytes(img_bytes)
-                image_paths.append(img_path)
-
-            temp_dir = tmp_path if image_paths else None
-            used_conv_id = self._conversation_id
-            returncode, stdout, stderr = self._run_once(
-                request,
-                image_paths=image_paths,
-                temp_dir=temp_dir,
-                conversation_id=used_conv_id,
-            )
-
-            if returncode != 0 and used_conv_id is not None:
-                self._conversation_id = None
-                returncode, stdout, stderr = self._run_once(
-                    request,
-                    image_paths=image_paths,
-                    temp_dir=temp_dir,
-                    conversation_id=None,
-                )
-
-            if returncode != 0:
-                detail = stderr.strip() or f"exit code {returncode}"
-                raise SolverError(f"agy CLI failed: {detail}")
-
-            return self._extract_envelope_payload(stdout, epoch=epoch)
 
 
 def _import_genai_modules() -> tuple[Any, Any]:
