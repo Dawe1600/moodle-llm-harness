@@ -9,7 +9,7 @@ import os
 import shutil
 import tempfile
 from collections.abc import Callable, Mapping, Sequence
-from dataclasses import dataclass
+from dataclasses import dataclass, replace
 from pathlib import Path
 from typing import Any, NoReturn, cast
 
@@ -77,9 +77,9 @@ def parse_cli_args(args: Sequence[str] | None = None) -> CliOptions:
     parser.add_argument(
         "--backend",
         type=str,
-        choices=("agy", "api"),
+        choices=("agy", "claude", "api"),
         default=None,
-        help="AI backend to use ('agy' or 'api')",
+        help="AI Engine to use ('agy', 'claude' or 'api')",
     )
     parser.add_argument("--url", type=str, default=None, help="Moodle login URL")
 
@@ -278,6 +278,16 @@ def count_profile_materials(profile: SubjectProfile) -> int:
     )
 
 
+CLAUDE_DEFAULT_MODEL = "claude-sonnet-5-5"
+
+# AI Engines offered by the `b` menu (TUI and plain CLI), in display order.
+BACKEND_CHOICES: tuple[tuple[BackendKind, str], ...] = (
+    ("agy", "agy (Antigravity CLI)"),
+    ("claude", "claude (Claude Code)"),
+    ("api", "api (Gemini API)"),
+)
+
+
 def collect_available_models(
     profiles: Mapping[str, SubjectProfile],
     active_profile_key: str,
@@ -285,6 +295,8 @@ def collect_available_models(
     backend: BackendKind = "api",
 ) -> tuple[str, ...]:
     """Collect deduplicated models for the active backend, starting with the active profile."""
+    if backend == "claude":
+        return (CLAUDE_DEFAULT_MODEL,)
     ordered_profiles: list[SubjectProfile] = []
     if active_profile_key in profiles:
         ordered_profiles.append(profiles[active_profile_key])
@@ -310,6 +322,7 @@ class RuntimeSelection:
     moodle_url: str
     gemini_api_key: str | None
     model_override: str | None = None
+    claude_bin: str | None = None
 
     @property
     def profile_key(self) -> str:
@@ -319,6 +332,11 @@ class RuntimeSelection:
     def agy_model(self) -> str:
         """Return the model name to use for the `agy` backend."""
         return self.model_override if self.model_override is not None else self.profile.model
+
+    @property
+    def claude_model(self) -> str:
+        """Return the model name to use for the `claude` AI Engine."""
+        return CLAUDE_DEFAULT_MODEL
 
     @property
     def api_models(self) -> tuple[str, ...]:
@@ -331,6 +349,8 @@ class RuntimeSelection:
     @property
     def active_model(self) -> str:
         """Return the primary active model name for the selected backend and profile."""
+        if self.backend == "claude":
+            return self.claude_model
         if self.model_override is not None:
             return self.model_override
         if self.backend == "api" and self.profile.fallback_models:
@@ -347,11 +367,24 @@ def _is_genai_installed() -> bool:
     return importlib.util.find_spec("google.genai") is not None
 
 
+def with_backend(
+    selection: RuntimeSelection, backend: BackendKind, cli_bin: str | None
+) -> RuntimeSelection:
+    """Return `selection` switched to `backend`, storing `cli_bin` for CLI AI Engines."""
+    if backend == "claude":
+        return replace(selection, backend=backend, claude_bin=cli_bin)
+    if backend == "agy":
+        return replace(selection, backend=backend, agy_bin=cli_bin)
+    return replace(selection, backend=backend)
+
+
 def _select_backend(
     config: AppConfig,
     agy_bin: str | None,
     genai_available: bool,
+    claude_bin: str | None = None,
 ) -> tuple[BackendKind, str | None]:
+    """Return the AI Engine and its CLI binary (None for api)."""
     has_api = bool(config.gemini_api_key and genai_available)
 
     if config.cli_backend == "agy":
@@ -360,6 +393,13 @@ def _select_backend(
                 "Requested backend 'agy', but 'agy' executable was not found in PATH."
             )
         return "agy", agy_bin
+
+    if config.cli_backend == "claude":
+        if not claude_bin:
+            raise ConfigurationError(
+                "Requested backend 'claude', but 'claude' executable was not found in PATH."
+            )
+        return "claude", claude_bin
 
     if config.cli_backend == "api":
         if not config.gemini_api_key:
@@ -375,11 +415,14 @@ def _select_backend(
     if agy_bin:
         return "agy", agy_bin
 
+    if claude_bin:
+        return "claude", claude_bin
+
     if has_api:
         return "api", None
 
     raise ConfigurationError(
-        "No AI backend available: 'agy' not found in PATH and no valid GEMINI_API_KEY configured."
+        "No AI backend available: 'agy'/'claude' not found in PATH and no valid GEMINI_API_KEY configured."
     )
 
 
@@ -414,16 +457,18 @@ def select_runtime(
 
     agy_bin = which("agy")
     genai_available = _is_genai_installed() if has_genai is None else has_genai
-    backend, resolved_agy_bin = _select_backend(config, agy_bin, genai_available)
+    claude_bin = which("claude")
+    backend, cli_bin = _select_backend(config, agy_bin, genai_available, claude_bin)
     profile = _select_profile(config)
 
-    return RuntimeSelection(
+    selection = RuntimeSelection(
         backend=backend,
-        agy_bin=resolved_agy_bin,
+        agy_bin=None,
         profile=profile,
         moodle_url=config.moodle_url,
         gemini_api_key=config.gemini_api_key,
     )
+    return with_backend(selection, backend, cli_bin)
 
 
 def resolve_backend_switch(
@@ -441,6 +486,14 @@ def resolve_backend_switch(
                 "Silnik 'agy' jest niedostępny: nie znaleziono polecenia 'agy' w PATH."
             )
         return "agy", agy_bin
+
+    if target_backend == "claude":
+        claude_bin = which("claude")
+        if not claude_bin:
+            raise ConfigurationError(
+                "Silnik 'claude' jest niedostępny: nie znaleziono polecenia 'claude' w PATH."
+            )
+        return "claude", claude_bin
 
     if not config.gemini_api_key:
         raise ConfigurationError(

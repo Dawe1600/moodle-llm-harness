@@ -28,12 +28,14 @@ from moodle_quiz_solver.auto_mode import AutoModeEvent, AutoModeStopped, PageAna
 from moodle_quiz_solver.cancellation import Cancellation, InMemoryCancellation
 from moodle_quiz_solver.cli_ui import format_active_flags, format_toggle_label
 from moodle_quiz_solver.config import (
+    BACKEND_CHOICES,
     AppConfig,
     RuntimeSelection,
     collect_available_models,
     load_profiles,
     resolve_backend_switch,
     save_profiles,
+    with_backend,
 )
 from moodle_quiz_solver.domain import BackendKind, SubjectProfile
 from moodle_quiz_solver.exceptions import CancellationError, ConfigurationError
@@ -413,23 +415,23 @@ class DashboardApp(App[int]):
 
     def action_switch_backend(self) -> None:
         sel = self._session.selection
-        choices = [("agy", "agy (Antigravity CLI)"), ("api", "api (Gemini API)")]
+        choices: list[tuple[BackendKind, str]] = list(BACKEND_CHOICES)
 
         def _chosen(value: str | None) -> None:
-            if value not in ("agy", "api"):
+            target = next((kind for kind, _ in choices if kind == value), None)
+            if target is None:
                 return
-            target: BackendKind = "agy" if value == "agy" else "api"
             current = self._session.selection
             if target == current.backend:
                 self.log_activity(f"Silnik '{target}' jest już aktywny.")
                 return
             try:
-                backend, agy_bin = self._session.backend_resolver(target, self._session.config)
+                backend, cli_bin = self._session.backend_resolver(target, self._session.config)
             except ConfigurationError as exc:
                 self.log_activity(f"BŁĄD: {exc}")
                 return
             self._apply_selection(
-                replace(current, backend=backend, agy_bin=agy_bin),
+                with_backend(current, backend, cli_bin),
                 f"Przełączono silnik AI na: {backend}.",
             )
 

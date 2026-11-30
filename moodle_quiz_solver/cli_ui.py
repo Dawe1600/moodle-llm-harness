@@ -14,7 +14,7 @@ from rich.table import Table
 from rich.text import Text
 
 from moodle_quiz_solver.auto_mode import AutoModeResult, AutoStopReason
-from moodle_quiz_solver.config import AppConfig, count_profile_materials
+from moodle_quiz_solver.config import BACKEND_CHOICES, AppConfig, count_profile_materials
 from moodle_quiz_solver.domain import BackendKind, SubjectProfile
 
 _STOP_REASON_LABELS: dict[AutoStopReason, str] = {
@@ -157,7 +157,7 @@ class CliRenderer:
         table.add_row("[Enter]", "Uruchamia tryb AUTO na bieżącej stronie quizu")
         table.add_row("s / step", "Rozwiązuje tylko bieżącą stronę quizu bez przejścia dalej")
         table.add_row("p / profile", "Przełącza aktywny profil przedmiotu")
-        table.add_row("b / backend", "Przełącza silnik AI (agy / api) bez zamykania przeglądarki")
+        table.add_row("b / backend", "Przełącza silnik AI (agy / claude / api) bez zamykania przeglądarki")
         table.add_row("m / model", "Wybiera lub wpisuje model AI dla aktywnego silnika")
         table.add_row("l / reload", "Przeładowuje profile z dysku bez zamykania przeglądarki")
         table.add_row("o / options", "Otwiera menu opcji sesji i edycji profili")
@@ -197,10 +197,7 @@ class CliRenderer:
         table.add_column("#", style="bold", no_wrap=True)
         table.add_column("Silnik")
         table.add_column("Status")
-        for idx, (backend, label) in enumerate(
-            (("agy", "agy (Antigravity CLI)"), ("api", "api (Gemini API)")),
-            start=1,
-        ):
+        for idx, (backend, label) in enumerate(BACKEND_CHOICES, start=1):
             status = "aktywny" if backend == active_backend else ""
             table.add_row(str(idx), label, status)
         self._emit(table)

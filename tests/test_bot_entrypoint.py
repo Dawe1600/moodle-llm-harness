@@ -484,7 +484,7 @@ def test_bot_main_live_backend_switching_and_unavailable_rollback(
     # 1) Try switching to api without GEMINI_API_KEY -> fails with Polish error, preserves agy
     # 2) Cancel backend menu -> preserves agy
     # 3) Run Auto -> still uses agy
-    commands = iter(["b", "2", "backend", "", "", "q"])
+    commands = iter(["b", "3", "backend", "", "", "q"])
     logs: list[str] = []
     exit_code = bot.main([], input_fn=lambda _: next(commands), output_fn=logs.append)
     assert exit_code == 0
@@ -507,13 +507,72 @@ def test_bot_main_live_backend_switching_and_unavailable_rollback(
             return "1"
         return val
 
-    commands2 = iter(["b", "2", "", "b", "remove_agy", "", "q"])
+    commands2 = iter(["b", "3", "", "b", "remove_agy", "", "q"])
     logs2: list[str] = []
     exit_code2 = bot.main([], input_fn=_run_with_dynamic_which, output_fn=logs2.append)
     assert exit_code2 == 0
     assert browser_opens == 1
     assert any("BŁĄD:" in line and "agy" in line for line in logs2)
     assert transport_calls == ["api:m-api-1,m-api-2", "api:m-api-1,m-api-2"]
+
+
+def test_bot_main_backend_menu_switches_to_claude(
+    tmp_path: Path,
+    monkeypatch: pytest.MonkeyPatch,
+) -> None:
+    (tmp_path / "profiles.json").write_text(
+        json.dumps({"matma": {"name": "M", "model": "m-agy", "system_prompt": "S."}}),
+        encoding="utf-8",
+    )
+    monkeypatch.chdir(tmp_path)
+    monkeypatch.setattr("shutil.which", lambda name: f"/usr/bin/{name}")
+    monkeypatch.delenv("GEMINI_API_KEY", raising=False)
+    calls: list[str] = []
+    claude_kwargs: dict[str, object] = {}
+
+    class _Page:
+        def extract_questions(self) -> list[Question]:
+            return [Question(index=0, prompt="2+2?", question_type="radio", options=("3", "4"))]
+
+        def apply_answer(self, question: Question, answer: Answer) -> None:
+            pass
+
+        def advance(self) -> NavigationOutcome:
+            return "finished"
+
+        def is_open(self) -> bool:
+            return True
+
+    @contextmanager
+    def _open(start_url: str | None = None) -> Iterator[_Page]:
+        yield _Page()
+
+    class _FakeTransport:
+        def __init__(self, label: str, **kwargs: object) -> None:
+            self.label = label
+            self.model = kwargs["model"]
+
+        def generate(self, request: object) -> str:
+            calls.append(f"{self.label}:{self.model}")
+            return '{"answer_type": "radio", "selected_indices": [1], "reasoning": "ok"}'
+
+        def reset_session(self) -> None:
+            pass
+
+    def _claude(**kwargs: object) -> _FakeTransport:
+        claude_kwargs.update(kwargs)
+        return _FakeTransport("claude", **kwargs)
+
+    monkeypatch.setattr(bot, "open_quiz_page", _open)
+    monkeypatch.setattr(bot, "AgyTransport", lambda **kw: _FakeTransport("agy", **kw))
+    monkeypatch.setattr(bot, "ClaudeTransport", _claude)
+
+    commands = iter(["b", "2", "", "q"])
+    logs: list[str] = []
+    assert bot.main([], input_fn=lambda _: next(commands), output_fn=logs.append) == 0
+    assert calls == ["claude:claude-sonnet-5-5"]
+    assert claude_kwargs["claude_bin"] == "/usr/bin/claude"
+    assert any("claude (Claude Code)" in line for line in logs)
 
 
 def test_bot_main_model_switching_for_agy_and_api_and_cancel(
@@ -604,7 +663,7 @@ def test_bot_main_model_switching_for_agy_and_api_and_cancel(
         [
             "m", "anuluj",
             "m", "2", "",
-            "b", "2",
+            "b", "3",
             "m", "5", "m-custom", "",
             "model", "3", "",
             "q",

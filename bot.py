@@ -24,6 +24,7 @@ from moodle_quiz_solver.cli_ui import (
     format_toggle_label,
 )
 from moodle_quiz_solver.config import (
+    BACKEND_CHOICES,
     BUILTIN_OGOLNY_PROFILE,
     AppConfig,
     RuntimeSelection,
@@ -33,16 +34,19 @@ from moodle_quiz_solver.config import (
     resolve_backend_switch,
     save_profiles,
     select_runtime,
+    with_backend,
 )
 from moodle_quiz_solver.domain import BackendKind, SubjectProfile
 from moodle_quiz_solver.exceptions import ConfigurationError, QuizPageError
 from moodle_quiz_solver.quiz_page import QuizPage, open_quiz_page
 from moodle_quiz_solver.solver import (
     AgyTransport,
+    ClaudeTransport,
     GenAiTransport,
     ModelTransport,
     Solver,
     default_agy_home,
+    default_claude_workdir,
 )
 from moodle_quiz_solver.tui import TuiSession, run_tui
 
@@ -154,6 +158,16 @@ def _build_transport(
             home_dir=default_agy_home(),
         )
 
+    if selection.backend == "claude":
+        if not selection.claude_bin:
+            raise ConfigurationError("Requested 'claude' backend without a claude binary path.")
+        return ClaudeTransport(
+            claude_bin=selection.claude_bin,
+            model=selection.claude_model,
+            cancellation=cancellation,
+            workdir=default_claude_workdir(),
+        )
+
     if not selection.gemini_api_key:
         raise ConfigurationError("Requested 'api' backend without GEMINI_API_KEY.")
     return GenAiTransport(
@@ -226,18 +240,17 @@ def _handle_backend_switch(
 ) -> tuple[RuntimeSelection, Solver] | None:
     renderer.clear()
     renderer.render_backend_menu(selection.backend)
-    raw = input_fn("Wybierz silnik AI [1-2, 0/Enter=Anuluj]: ")
+    raw = input_fn(f"Wybierz silnik AI [1-{len(BACKEND_CHOICES)}, 0/Enter=Anuluj]: ")
     if _is_cancel_input(raw):
         renderer.clear()
         return None
 
     normalized = raw.strip().lower()
-    target: BackendKind | None
-    if normalized in ("1", "agy"):
-        target = "agy"
-    elif normalized in ("2", "api"):
-        target = "api"
-    else:
+    target: BackendKind | None = None
+    for idx, (kind, _label) in enumerate(BACKEND_CHOICES, start=1):
+        if normalized in (str(idx), kind):
+            target = kind
+    if target is None:
         renderer.clear()
         renderer.render_message("Nieprawidłowy wybór silnika AI.")
         return None
@@ -248,14 +261,8 @@ def _handle_backend_switch(
         return None
 
     try:
-        resolved_backend, resolved_agy_bin = resolve_backend_switch(
-            target, config, which=shutil.which
-        )
-        new_selection = replace(
-            selection,
-            backend=resolved_backend,
-            agy_bin=resolved_agy_bin,
-        )
+        resolved_backend, cli_bin = resolve_backend_switch(target, config, which=shutil.which)
+        new_selection = with_backend(selection, resolved_backend, cli_bin)
         new_solver = _rebuild_solver(new_selection, cancellation)
     except ConfigurationError as exc:
         renderer.clear()

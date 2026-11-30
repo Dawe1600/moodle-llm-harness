@@ -5,7 +5,14 @@ from pathlib import Path
 
 import pytest
 
-from moodle_quiz_solver.config import load_config, select_runtime
+from moodle_quiz_solver.config import (
+    CLAUDE_DEFAULT_MODEL,
+    AppConfig,
+    load_config,
+    resolve_backend_switch,
+    select_runtime,
+    with_backend,
+)
 from moodle_quiz_solver.exceptions import ConfigurationError
 
 TEST_MOODLE_URL = "https://moodle.test/login/index.php"
@@ -622,3 +629,67 @@ def test_save_profiles_rejects_empty_mapping(tmp_path: Path) -> None:
 
     with pytest.raises(ConfigurationError, match="empty"):
         save_profiles({}, profiles_path=tmp_path / "profiles.json")
+
+
+def _claude_config(tmp_path: Path, cli_args: list[str]) -> AppConfig:
+    return load_config(
+        profiles_path=tmp_path / "missing.json",
+        env_path=tmp_path / ".env",
+        env=BASE_ENV,
+        cli_args=cli_args,
+    )
+
+
+def test_backend_flag_accepts_claude_and_selects_it(tmp_path: Path) -> None:
+    config = _claude_config(tmp_path, ["--backend", "claude"])
+    selection = select_runtime(
+        config, which=lambda n: f"/usr/bin/{n}", has_genai=True, output_fn=lambda _: None
+    )
+    assert selection.backend == "claude"
+    assert selection.claude_bin == "/usr/bin/claude"
+    assert selection.active_model == CLAUDE_DEFAULT_MODEL == "claude-sonnet-5-5"
+
+
+def test_forced_claude_unavailable_raises_configuration_error(tmp_path: Path) -> None:
+    config = _claude_config(tmp_path, ["--backend", "claude"])
+    with pytest.raises(ConfigurationError, match="claude"):
+        select_runtime(
+            config,
+            which=lambda n: "/usr/bin/agy" if n == "agy" else None,
+            has_genai=True,
+            output_fn=lambda _: None,
+        )
+
+
+@pytest.mark.parametrize(
+    ("available", "expected"),
+    [({"agy", "claude"}, "agy"), ({"claude"}, "claude")],
+)
+def test_default_order_is_agy_then_claude_then_api(
+    tmp_path: Path, available: set[str], expected: str
+) -> None:
+    config = _claude_config(tmp_path, [])
+    selection = select_runtime(
+        config,
+        which=lambda n: f"/usr/bin/{n}" if n in available else None,
+        has_genai=True,
+        output_fn=lambda _: None,
+    )
+    assert selection.backend == expected
+
+
+def test_live_switch_to_claude_validates_path(tmp_path: Path) -> None:
+    config = _claude_config(tmp_path, [])
+    assert resolve_backend_switch("claude", config, which=lambda n: "/x/claude") == (
+        "claude",
+        "/x/claude",
+    )
+    with pytest.raises(ConfigurationError, match="claude"):
+        resolve_backend_switch("claude", config, which=lambda _: None)
+
+
+def test_with_backend_sets_matching_binary(tmp_path: Path) -> None:
+    config = _claude_config(tmp_path, [])
+    sel = select_runtime(config, which=lambda n: "/usr/bin/agy" if n == "agy" else None, has_genai=False)
+    switched = with_backend(sel, "claude", "/usr/bin/claude")
+    assert (switched.backend, switched.claude_bin) == ("claude", "/usr/bin/claude")

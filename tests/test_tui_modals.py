@@ -77,7 +77,7 @@ async def test_backend_modal_switches_engine_via_resolver(tmp_path: Path) -> Non
         await _ready(app, pilot)
         await pilot.press("b")
         assert isinstance(app.screen, ChoiceModal)
-        await pilot.press("down", "enter")
+        await pilot.press("down", "down", "enter")
         await pilot.pause()
         assert "Silnik AI: api" in _sidebar(app)
 

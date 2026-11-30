@@ -255,3 +255,35 @@ def test_question_card_shows_solve_time() -> None:
         elapsed_s=3.4,
     )
     assert "(3 s)" in format_question_card(event, show_reasoning=False).splitlines()[0]
+
+
+async def test_backend_modal_offers_three_engines_and_switch_to_claude_rewarms(
+    tmp_path: Path,
+) -> None:
+    from textual.widgets import OptionList
+
+    transports: list[_WarmableTransport] = []
+    session = _warm_session(tmp_path, transports)
+    session.backend_resolver = lambda target, _config: (target, f"/usr/bin/{target}")
+    app = DashboardApp(session)
+
+    async with app.run_test() as pilot:
+        await app.workers.wait_for_complete()
+        await pilot.press("b")
+        await pilot.pause()
+        modal = app.screen
+        assert type(modal).__name__ == "ChoiceModal"
+        labels = [str(o.prompt) for o in modal.query_one(OptionList).options]
+        assert [label.split("  (")[0] for label in labels] == [
+            "agy (Antigravity CLI)",
+            "claude (Claude Code)",
+            "api (Gemini API)",
+        ]
+        await pilot.press("down", "enter")
+        await app.workers.wait_for_complete()
+        await pilot.pause()
+        sel = app._session.selection
+        assert (sel.backend, sel.claude_bin) == ("claude", "/usr/bin/claude")
+        assert [t.warm_ups for t in transports] == [1, 1]
+        sidebar = str(app.query_one(SessionSidebar).render())
+        assert "Silnik AI: claude" in sidebar and "claude-sonnet-5-5" in sidebar

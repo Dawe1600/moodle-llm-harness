@@ -80,7 +80,18 @@ Plik `profiles.json` jest ignorowany przez Gita (`.gitignore`), żeby Twoje loka
 
 - **Adres Moodle (wymagany):** Skopiuj `.env.example` do `.env` i ustaw `MOODLE_URL` na adres strony logowania Moodle Twojej uczelni (np. `https://moodle.twoja-uczelnia.pl/login/index.php`). Zamiast tego możesz podać adres flagą `--url`. Bez adresu bot nie wystartuje.
 - **Opcja A: `agy CLI` (domyślna, z subskrypcji):** Jeśli masz zainstalowane i zalogowane `agy` w systemowym `PATH`, silnik zostanie wybrany automatycznie przy starcie bez dodatkowych pytań.
-- **Opcja B: Google AI Studio API (opcjonalny fallback):** Wpisz w `.env` swój klucz `GEMINI_API_KEY`. Jeśli `agy` nie jest dostępne w `PATH` (lub wymusisz `--backend api`), bot automatycznie użyje API.
+- **Opcja B: Claude Code (`claude`, z subskrypcji Claude):** Jeśli masz zainstalowany i zalogowany Claude Code (`claude` w `PATH`), możesz go wybrać flagą `--backend claude` albo klawiszem `b`. Gdy `agy` nie ma w `PATH`, Claude Code zostanie wybrany automatycznie. Szczegóły w sekcji [Silnik Claude Code](#silnik-claude-code).
+- **Opcja C: Google AI Studio API (opcjonalny fallback):** Wpisz w `.env` swój klucz `GEMINI_API_KEY`. Jeśli ani `agy`, ani `claude` nie są dostępne w `PATH` (lub wymusisz `--backend api`), bot automatycznie użyje API.
+
+### Silnik Claude Code
+
+AI Engine `claude` uruchamia `claude -p` na modelu Sonnet 5.5 (`claude-sonnet-5-5`, `--effort medium`) i zwraca ustrukturyzowany JSON według schematu odpowiedzi. Działa tak jak `agy`:
+
+- kontekst jest utrzymywany w obrębie quizu (`--resume`), a Session Warm-up wczytuje materiały w tle po otwarciu przeglądarki;
+- instrukcja systemowa profilu trafia do `--system-prompt` (zamiast domyślnego promptu Claude Code);
+- Reference Materials i obrazki z pytań Claude czyta z dysku narzędziami tylko do odczytu (`Read`, `Glob`, `Grep`);
+- wywołania nie ładują Twoich serwerów MCP, hooków, pluginów, ustawień ani `CLAUDE.md` (`--setting-sources ""`, `--strict-mcp-config`) i startują w pustym katalogu roboczym w cache aplikacji. `HOME` zostaje prawdziwy, więc działa logowanie z subskrypcji, bez klucza API;
+- ESC przerywa trwające wywołanie i zabija proces `claude`.
 
 ---
 
@@ -99,13 +110,13 @@ Plik `profiles.json` jest ignorowany przez Gita (`.gitignore`), żeby Twoje loka
      source venv/bin/activate
      python bot.py
      ```
-2. Bot automatycznie wybierze domyślny silnik AI (`agy` przed `api`) oraz pierwszy profil z `profiles.json` i od razu uruchomi przeglądarkę Chromium, wyświetlając w terminalu panel statusu (`rich`).
+2. Bot automatycznie wybierze domyślny silnik AI (kolejność `agy` → `claude` → `api`) oraz pierwszy profil z `profiles.json` i od razu uruchomi przeglądarkę Chromium, wyświetlając w terminalu panel statusu (`rich`).
 3. W otwartym oknie Chromium zaloguj się na Moodle i przejdź na pierwszą stronę wybranego quizu.
 4. Sterowanie w terminalu:
    - **`Enter`**: Włącza tryb `AUTO` (bot rozwiązuje pytania na stronie i sam klika `Następna strona` aż do ekranu `Zapisz podejście`).
    - **`s`** / **`step`**: Rozwiązuje tylko bieżącą stronę quizu bez automatycznego przejścia dalej.
    - **`p`** / **`profile`**: Przełącza aktywny profil przedmiotu na żywo (resetując kontekst AI i ładując materiały nowego profilu bez zamykania przeglądarki).
-   - **`b`** / **`backend`**: Przełącza silnik AI (`agy` ↔ `api`) na żywo bez utraty sesji przeglądarki.
+   - **`b`** / **`backend`**: Przełącza silnik AI (`agy` / `claude` / `api`) na żywo bez utraty sesji przeglądarki.
    - **`m`** / **`model`**: Wybiera lub pozwala wpisać własny model AI dla aktywnego silnika (przy `agy` ukrywa modele dostępne wyłącznie w trybie `api`).
    - **`l`** / **`reload`**: Przeładowuje `profiles.json` z dysku bez zamykania przeglądarki.
    - **`o`** / **`options`**: Menu opcji sesji (`confirm_before_next` — pytanie przed przejściem do kolejnej strony, `show_reasoning` — wyświetlanie uzasadnień AI) oraz edycja/tworzenie profili z atomowym zapisem do `profiles.json`.
@@ -132,7 +143,7 @@ python bot.py --profile matematyka --backend agy --url https://moodle.twoja-ucze
 ```
 
 - `--profile <klucz>`: Klucz profilu z `profiles.json` (np. `ogolny`).
-- `--backend <agy|api>`: Wymuszenie silnika AI (`agy` lub `api`).
+- `--backend <agy|claude|api>`: Wymuszenie silnika AI (`agy`, `claude` lub `api`). Niedostępny wymuszony silnik kończy start błędem konfiguracji.
 - `--url <adres>`: Adres startowy Moodle (można też ustawić zmienną `MOODLE_URL` w `.env`).
 
 ---

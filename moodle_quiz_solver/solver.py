@@ -314,6 +314,9 @@ class SessionCliTransport(ABC):
     engine_label: str
     # Name of the envelope field carrying the session id to resume.
     session_id_field: str
+    # Whether the Subject Profile system instruction is pasted into the first prompt
+    # (engines with a dedicated system-prompt flag set this to False).
+    system_prompt_in_prompt: bool = True
 
     def __init__(
         self,
@@ -363,7 +366,8 @@ class SessionCliTransport(ABC):
     ) -> str:
         parts: list[str] = []
         if include_session_context:
-            parts.append(f"INSTRUKCJA SYSTEMOWA:\n{request.system_prompt}")
+            if self.system_prompt_in_prompt:
+                parts.append(f"INSTRUKCJA SYSTEMOWA:\n{request.system_prompt}")
             if request.materials:
                 mat_list = "\n".join(f"- {m.path}" for m in request.materials)
                 parts.append(
@@ -604,6 +608,139 @@ class AgyTransport(SessionCliTransport):
             return response
 
         raise SolverError("agy CLI returned an empty response envelope.")
+
+
+def default_claude_workdir() -> Path:
+    """Empty private working directory for Claude Code calls (outside the repo)."""
+    base = os.environ.get("LOCALAPPDATA") or str(Path.home() / ".cache")
+    return Path(base) / "moodle-llm-harness" / "claude-workdir"
+
+
+_CLAUDE_TOOLS: tuple[str, ...] = ("Read", "Glob", "Grep")
+
+
+class ClaudeTransport(SessionCliTransport):
+    """ModelTransport adapter for the Claude Code CLI (`claude -p`)."""
+
+    engine_label = "Claude Code"
+    session_id_field = "session_id"
+    system_prompt_in_prompt = False
+
+    def __init__(
+        self,
+        *,
+        claude_bin: str,
+        model: str,
+        workdir: Path,
+        cancellation: Cancellation | None = None,
+        popen_fn: Callable[..., Any] = subprocess.Popen,
+        sleep_fn: Callable[[float], None] = time.sleep,
+        poll_interval: float = 0.15,
+    ) -> None:
+        super().__init__(
+            cancellation=cancellation,
+            popen_fn=popen_fn,
+            sleep_fn=sleep_fn,
+            poll_interval=poll_interval,
+        )
+        self._claude_bin = claude_bin
+        self._model = model
+        self._workdir = workdir
+
+    def _build_cmd(
+        self,
+        request: TransportRequest,
+        *,
+        prompt: str,
+        temp_dir: Path | None,
+        session_id: str | None,
+    ) -> list[str]:
+        cmd = [
+            self._claude_bin,
+            "-p",
+            "--model",
+            self._model,
+            "--effort",
+            "medium",
+            "--output-format",
+            "json",
+            "--json-schema",
+            json.dumps(ANSWER_SCHEMA, ensure_ascii=False),
+            # The Subject Profile instruction replaces Claude Code's default system prompt
+            # on every call, including resumed ones.
+            "--system-prompt",
+            request.system_prompt,
+            "--tools",
+            *_CLAUDE_TOOLS,
+            "--allowedTools",
+            *_CLAUDE_TOOLS,
+            # Isolation: no user/project settings (hooks, plugins, CLAUDE.md), no MCP servers.
+            "--setting-sources",
+            "",
+            "--strict-mcp-config",
+            "--disable-slash-commands",
+        ]
+        dirs = list(dict.fromkeys(str(m.path.parent) for m in request.materials))
+        if temp_dir is not None and str(temp_dir) not in dirs:
+            dirs.append(str(temp_dir))
+        for directory in dirs:
+            cmd.extend(["--add-dir", directory])
+        if session_id:
+            cmd.extend(["--resume", session_id])
+        # `--` ends the variadic flags above so the prompt stays a positional argument.
+        cmd.extend(["--", prompt])
+        return cmd
+
+    def _process_kwargs(self) -> dict[str, Any]:
+        """Run in an empty private workdir; HOME stays real.
+
+        Unlike agy, HOME is not swapped: Claude Code keeps the subscription credentials
+        under the real home, so a private HOME would log the user out. Isolation comes from
+        the flags (`--setting-sources ""`, `--strict-mcp-config`, read-only tools) instead.
+        """
+        self._workdir.mkdir(parents=True, exist_ok=True)
+        return {"cwd": str(self._workdir)}
+
+    def _run_once(
+        self,
+        request: TransportRequest,
+        *,
+        image_paths: list[Path],
+        temp_dir: Path | None,
+        session_id: str | None,
+        prompt_label: str = _QUESTION_LABEL,
+    ) -> tuple[int, str, str]:
+        """Treat an `is_error: true` envelope like a non-zero exit (enables the retry)."""
+        returncode, stdout, stderr = super()._run_once(
+            request,
+            image_paths=image_paths,
+            temp_dir=temp_dir,
+            session_id=session_id,
+            prompt_label=prompt_label,
+        )
+        if returncode == 0:
+            try:
+                envelope = json.loads(stdout)
+            except json.JSONDecodeError:
+                return returncode, stdout, stderr
+            if isinstance(envelope, Mapping) and envelope.get("is_error") is True:
+                detail = envelope.get("result")
+                message = detail if isinstance(detail, str) and detail.strip() else "is_error"
+                return 1, stdout, message
+        return returncode, stdout, stderr
+
+    def _parse_payload(self, envelope: Mapping[str, Any]) -> str:
+        structured = envelope.get("structured_output")
+        if isinstance(structured, Mapping):
+            return json.dumps(structured, ensure_ascii=False)
+        if isinstance(structured, str) and structured.strip():
+            return structured
+
+        result = envelope.get("result")
+        if isinstance(result, str) and result.strip():
+            return result
+
+        raise SolverError("Claude Code returned an empty response envelope.")
 
 
 def _import_genai_modules() -> tuple[Any, Any]:

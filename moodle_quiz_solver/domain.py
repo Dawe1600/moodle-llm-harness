@@ -6,7 +6,7 @@ from dataclasses import dataclass, field
 from pathlib import Path
 from typing import Literal
 
-BackendKind = Literal["agy", "api"]
+BackendKind = Literal["agy", "claude", "api"]
 AnswerType = Literal["radio", "checkbox", "text", "select"]
 SUPPORTED_MATERIAL_SUFFIXES: tuple[str, ...] = (".pdf", ".md", ".txt")
 
