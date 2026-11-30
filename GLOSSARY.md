@@ -32,6 +32,10 @@ _Avoid_: Result, completion
 The capability that resolves a Question into a validated Answer using a Subject Profile while preserving quiz-attempt context.
 _Avoid_: AI handler, backend
 
+**AI Engine**:
+The external service or command-line tool that supplies the model the Solver talks to: agy (Antigravity CLI), Claude Code, or the Gemini API. The user chooses the AI Engine during a session.
+_Avoid_: Backend, transport, provider
+
 **Auto Mode**:
 The continuous solving loop that resolves every Question on the current Quiz Page and advances until the final submission screen or user interruption.
 _Avoid_: Batch mode, daemon
