@@ -35,6 +35,7 @@ from moodle_quiz_solver.config import (
     save_profiles,
     select_runtime,
     with_backend,
+    with_model,
 )
 from moodle_quiz_solver.domain import BackendKind, SubjectProfile
 from moodle_quiz_solver.exceptions import ConfigurationError, QuizPageError
@@ -309,7 +310,7 @@ def _handle_model_switch(
     else:
         chosen_model = models[idx - 1]
 
-    new_selection = replace(selection, model_override=chosen_model)
+    new_selection = with_model(selection, chosen_model)
     new_solver = _rebuild_solver(new_selection, cancellation)
     renderer.clear()
     renderer.render_message(f"Zmieniono model AI na: {chosen_model}.")

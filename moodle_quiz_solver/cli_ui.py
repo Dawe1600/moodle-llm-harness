@@ -14,7 +14,12 @@ from rich.table import Table
 from rich.text import Text
 
 from moodle_quiz_solver.auto_mode import AutoModeResult, AutoStopReason
-from moodle_quiz_solver.config import BACKEND_CHOICES, AppConfig, count_profile_materials
+from moodle_quiz_solver.config import (
+    BACKEND_CHOICES,
+    AppConfig,
+    count_profile_materials,
+    format_model_label,
+)
 from moodle_quiz_solver.domain import BackendKind, SubjectProfile
 
 _STOP_REASON_LABELS: dict[AutoStopReason, str] = {
@@ -210,7 +215,7 @@ class CliRenderer:
         table.add_column("Status")
         for idx, model_name in enumerate(models, start=1):
             status = "aktywny" if model_name == active_model else ""
-            table.add_row(str(idx), model_name, status)
+            table.add_row(str(idx), format_model_label(model_name), status)
         table.add_row(str(len(models) + 1), "Wpisz własną nazwę modelu", "")
         self._emit(table)
 

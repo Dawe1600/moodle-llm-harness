@@ -32,10 +32,12 @@ from moodle_quiz_solver.config import (
     AppConfig,
     RuntimeSelection,
     collect_available_models,
+    format_model_label,
     load_profiles,
     resolve_backend_switch,
     save_profiles,
     with_backend,
+    with_model,
 )
 from moodle_quiz_solver.domain import BackendKind, SubjectProfile
 from moodle_quiz_solver.exceptions import CancellationError, ConfigurationError
@@ -442,13 +444,13 @@ class DashboardApp(App[int]):
         models = collect_available_models(
             self._session.config.profiles, sel.profile.key, backend=sel.backend
         )
-        choices = [(model, model) for model in models]
+        choices = [(model, format_model_label(model)) for model in models]
         choices.append((_CUSTOM_MODEL, "Własny model…"))
 
         def _apply(model: str | None) -> None:
             if model:
                 self._apply_selection(
-                    replace(self._session.selection, model_override=model), f"Zmieniono model AI na: {model}."
+                    with_model(self._session.selection, model), f"Zmieniono model AI na: {model}."
                 )
 
         def _chosen(value: str | None) -> None:

@@ -17,6 +17,7 @@ from pathlib import Path
 from typing import Any, Protocol, TypeVar, cast, runtime_checkable
 
 from moodle_quiz_solver.cancellation import Cancellation
+from moodle_quiz_solver.config import CLAUDE_DEFAULT_MODEL, CLAUDE_OPUS_MODEL
 from moodle_quiz_solver.domain import (
     SUPPORTED_MATERIAL_SUFFIXES,
     Answer,
@@ -664,6 +665,12 @@ class ClaudeTransport(SessionCliTransport):
             "-p",
             "--model",
             self._model,
+            # Opus falls back to Sonnet when overloaded; other models run without a fallback.
+            *(
+                ["--fallback-model", CLAUDE_DEFAULT_MODEL]
+                if self._model == CLAUDE_OPUS_MODEL
+                else []
+            ),
             "--effort",
             "medium",
             "--output-format",

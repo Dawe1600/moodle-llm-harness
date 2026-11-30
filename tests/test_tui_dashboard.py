@@ -287,3 +287,43 @@ async def test_backend_modal_offers_three_engines_and_switch_to_claude_rewarms(
         assert [t.warm_ups for t in transports] == [1, 1]
         sidebar = str(app.query_one(SessionSidebar).render())
         assert "Silnik AI: claude" in sidebar and "claude-sonnet-5-5" in sidebar
+
+
+async def test_claude_model_menu_switches_model_rewarms_and_survives_profile_change(
+    tmp_path: Path,
+) -> None:
+    from dataclasses import replace
+
+    from textual.widgets import OptionList
+
+    transports: list[_WarmableTransport] = []
+    session = _warm_session(tmp_path, transports)
+    session.selection = replace(session.selection, backend="claude", claude_bin="/usr/bin/claude")
+    other = replace(session.selection.profile, key="fizyka", name="Fizyka", model="gem-fiz")
+    session.config = replace(
+        session.config, profiles={**session.config.profiles, "fizyka": other}
+    )
+    app = DashboardApp(session)
+
+    async with app.run_test() as pilot:
+        await app.workers.wait_for_complete()
+        await pilot.press("m")
+        await pilot.pause()
+        labels = [str(o.prompt) for o in app.screen.query_one(OptionList).options]
+        assert [label.split("  (")[0] for label in labels] == [
+            "Sonnet 5.5 (claude-sonnet-5-5)",
+            "Opus 5.5 (claude-opus-5-5)",
+            "Własny model…",
+        ]
+        await pilot.press("down", "enter")
+        await app.workers.wait_for_complete()
+        await pilot.pause()
+        sel = app._session.selection
+        assert sel.claude_model == "claude-opus-5-5"
+        assert [t.warm_ups for t in transports] == [1, 1]
+        assert "claude-opus-5-5" in str(app.query_one(SessionSidebar).render())
+
+        app._apply_selection(replace(sel, profile=other, model_override=None), "Profil.")
+        await app.workers.wait_for_complete()
+        await pilot.pause()
+        assert app._session.selection.claude_model == "claude-opus-5-5"

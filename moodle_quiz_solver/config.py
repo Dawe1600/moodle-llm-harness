@@ -279,6 +279,20 @@ def count_profile_materials(profile: SubjectProfile) -> int:
 
 
 CLAUDE_DEFAULT_MODEL = "claude-sonnet-5-5"
+CLAUDE_OPUS_MODEL = "claude-opus-5-5"
+
+# Claude models offered by the `m` menu when the claude AI Engine is active, in display order.
+CLAUDE_MODEL_LABELS: dict[str, str] = {
+    CLAUDE_DEFAULT_MODEL: "Sonnet 5.5",
+    CLAUDE_OPUS_MODEL: "Opus 5.5",
+}
+CLAUDE_MODEL_CHOICES: tuple[str, ...] = tuple(CLAUDE_MODEL_LABELS)
+
+
+def format_model_label(model: str) -> str:
+    """Return the `m` menu label for `model` (named Claude models show their friendly name)."""
+    label = CLAUDE_MODEL_LABELS.get(model)
+    return f"{label} ({model})" if label else model
 
 # AI Engines offered by the `b` menu (TUI and plain CLI), in display order.
 BACKEND_CHOICES: tuple[tuple[BackendKind, str], ...] = (
@@ -296,7 +310,7 @@ def collect_available_models(
 ) -> tuple[str, ...]:
     """Collect deduplicated models for the active backend, starting with the active profile."""
     if backend == "claude":
-        return (CLAUDE_DEFAULT_MODEL,)
+        return CLAUDE_MODEL_CHOICES
     ordered_profiles: list[SubjectProfile] = []
     if active_profile_key in profiles:
         ordered_profiles.append(profiles[active_profile_key])
@@ -323,6 +337,8 @@ class RuntimeSelection:
     gemini_api_key: str | None
     model_override: str | None = None
     claude_bin: str | None = None
+    # Global Claude model: not part of the Subject Profile, kept across profile changes.
+    claude_model: str = CLAUDE_DEFAULT_MODEL
 
     @property
     def profile_key(self) -> str:
@@ -332,11 +348,6 @@ class RuntimeSelection:
     def agy_model(self) -> str:
         """Return the model name to use for the `agy` backend."""
         return self.model_override if self.model_override is not None else self.profile.model
-
-    @property
-    def claude_model(self) -> str:
-        """Return the model name to use for the `claude` AI Engine."""
-        return CLAUDE_DEFAULT_MODEL
 
     @property
     def api_models(self) -> tuple[str, ...]:
@@ -365,6 +376,16 @@ class RuntimeSelection:
 
 def _is_genai_installed() -> bool:
     return importlib.util.find_spec("google.genai") is not None
+
+
+def with_model(selection: RuntimeSelection, model: str) -> RuntimeSelection:
+    """Return `selection` with `model` chosen for its active AI Engine.
+
+    The claude AI Engine keeps its own global model; agy and api use `model_override`.
+    """
+    if selection.backend == "claude":
+        return replace(selection, claude_model=model)
+    return replace(selection, model_override=model)
 
 
 def with_backend(

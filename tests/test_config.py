@@ -693,3 +693,30 @@ def test_with_backend_sets_matching_binary(tmp_path: Path) -> None:
     sel = select_runtime(config, which=lambda n: "/usr/bin/agy" if n == "agy" else None, has_genai=False)
     switched = with_backend(sel, "claude", "/usr/bin/claude")
     assert (switched.backend, switched.claude_bin) == ("claude", "/usr/bin/claude")
+
+
+def test_claude_model_is_global_and_survives_profile_change(tmp_path: Path) -> None:
+    from dataclasses import replace
+
+    from moodle_quiz_solver.config import (
+        CLAUDE_MODEL_CHOICES,
+        collect_available_models,
+        with_model,
+    )
+
+    config = _claude_config(tmp_path, ["--backend", "claude"])
+    selection = select_runtime(
+        config, which=lambda n: f"/usr/bin/{n}", has_genai=True, output_fn=lambda _: None
+    )
+    assert collect_available_models(config.profiles, selection.profile.key, backend="claude") == (
+        "claude-sonnet-5-5",
+        "claude-opus-5-5",
+    )
+    assert CLAUDE_MODEL_CHOICES == ("claude-sonnet-5-5", "claude-opus-5-5")
+    opus = with_model(selection, "claude-opus-5-5")
+    assert opus.claude_model == opus.active_model == "claude-opus-5-5"
+    assert opus.model_override is None
+    switched = replace(opus, profile=replace(opus.profile, key="inny"), model_override=None)
+    assert switched.claude_model == "claude-opus-5-5"
+    agy = with_model(replace(opus, backend="agy"), "gem-x")
+    assert agy.model_override == "gem-x" and agy.claude_model == "claude-opus-5-5"

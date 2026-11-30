@@ -62,14 +62,16 @@ def _env(session: str | None = "s-1", **extra: Any) -> str:
 Calls = list[tuple[list[str], dict[str, Any]]]
 
 
-def _make(procs: list[_Proc], calls: Calls, tmp_path: Path, **kw: Any) -> ClaudeTransport:
+def _make(
+    procs: list[_Proc], calls: Calls, tmp_path: Path, model: str = "claude-sonnet-5-5", **kw: Any
+) -> ClaudeTransport:
     def popen(cmd: list[str], **kwargs: Any) -> _Proc:
         calls.append((cmd, kwargs))
         return procs.pop(0)
 
     return ClaudeTransport(
         claude_bin="/usr/bin/claude",
-        model="claude-sonnet-5-5",
+        model=model,
         workdir=tmp_path / "claude-work",
         popen_fn=popen,
         sleep_fn=lambda _s: None,
@@ -250,3 +252,24 @@ def test_images_go_to_temp_add_dir_and_are_cleaned_up(tmp_path: Path) -> None:
     assert len(temp_dirs) == 1
     assert str(temp_dirs[0] / "image_0.png") in cmd[-1]
     assert not temp_dirs[0].exists()
+
+
+@pytest.mark.parametrize(
+    ("model", "fallback"),
+    [
+        ("claude-opus-5-5", "claude-sonnet-5-5"),
+        ("claude-sonnet-5-5", None),
+        ("my-custom-model", None),
+    ],
+)
+def test_fallback_model_only_for_opus(tmp_path: Path, model: str, fallback: str | None) -> None:
+    calls: Calls = []
+    transport = _make([_Proc(stdout=_env())], calls, tmp_path, model=model)
+    transport.generate(_req(tmp_path))
+    cmd = calls[0][0]
+    assert _flag(cmd, "--model") == model
+    if fallback is None:
+        assert "--fallback-model" not in cmd
+    else:
+        assert _flag(cmd, "--fallback-model") == fallback
+        assert cmd.index("--fallback-model") < cmd.index("--")

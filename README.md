@@ -85,13 +85,15 @@ Plik `profiles.json` jest ignorowany przez Gita (`.gitignore`), żeby Twoje loka
 
 ### Silnik Claude Code
 
-AI Engine `claude` uruchamia `claude -p` na modelu Sonnet 5.5 (`claude-sonnet-5-5`, `--effort medium`) i zwraca ustrukturyzowany JSON według schematu odpowiedzi. Działa tak jak `agy`:
+AI Engine `claude` uruchamia `claude -p` domyślnie na modelu Sonnet 5.5 (`claude-sonnet-5-5`, `--effort medium`) i zwraca ustrukturyzowany JSON według schematu odpowiedzi. Działa tak jak `agy`:
 
 - kontekst jest utrzymywany w obrębie quizu (`--resume`), a Session Warm-up wczytuje materiały w tle po otwarciu przeglądarki;
 - instrukcja systemowa profilu trafia do `--system-prompt` (zamiast domyślnego promptu Claude Code);
 - Reference Materials i obrazki z pytań Claude czyta z dysku narzędziami tylko do odczytu (`Read`, `Glob`, `Grep`);
 - wywołania nie ładują Twoich serwerów MCP, hooków, pluginów, ustawień ani `CLAUDE.md` (`--setting-sources ""`, `--strict-mcp-config`) i startują w pustym katalogu roboczym w cache aplikacji. `HOME` zostaje prawdziwy, więc działa logowanie z subskrypcji, bez klucza API;
 - ESC przerywa trwające wywołanie i zabija proces `claude`.
+
+**Wybór modelu Claude:** przy aktywnym silniku `claude` klawisz `m` (w panelu i w trybie bez TUI) oferuje Sonnet 5.5 (`claude-sonnet-5-5`, domyślny), Opus 5.5 (`claude-opus-5-5`) albo wpisanie własnego identyfikatora; modele Gemini z profili nie są tu pokazywane. Przy Opusie bot dodaje `--fallback-model claude-sonnet-5-5`, więc przy przeciążeniu Opusa Claude Code przełączy się na Sonneta. Model Claude jest globalny dla sesji: nie jest zapisywany w `profiles.json` i nie zmienia się przy zmianie profilu przedmiotu (pole `model` profilu dalej służy `agy`, a `fallback_models` trybowi `api`). Zmiana modelu buduje solver od nowa i rozgrzewa sesję AI w tle; aktywny model widać w panelu statusu.
 
 ---
 
@@ -117,7 +119,7 @@ AI Engine `claude` uruchamia `claude -p` na modelu Sonnet 5.5 (`claude-sonnet-5-
    - **`s`** / **`step`**: Rozwiązuje tylko bieżącą stronę quizu bez automatycznego przejścia dalej.
    - **`p`** / **`profile`**: Przełącza aktywny profil przedmiotu na żywo (resetując kontekst AI i ładując materiały nowego profilu bez zamykania przeglądarki).
    - **`b`** / **`backend`**: Przełącza silnik AI (`agy` / `claude` / `api`) na żywo bez utraty sesji przeglądarki.
-   - **`m`** / **`model`**: Wybiera lub pozwala wpisać własny model AI dla aktywnego silnika (przy `agy` ukrywa modele dostępne wyłącznie w trybie `api`).
+   - **`m`** / **`model`**: Wybiera lub pozwala wpisać własny model AI dla aktywnego silnika (przy `agy` ukrywa modele dostępne wyłącznie w trybie `api`; przy `claude` pokazuje Sonnet 5.5 i Opus 5.5).
    - **`l`** / **`reload`**: Przeładowuje `profiles.json` z dysku bez zamykania przeglądarki.
    - **`o`** / **`options`**: Menu opcji sesji (`confirm_before_next` — pytanie przed przejściem do kolejnej strony, `show_reasoning` — wyświetlanie uzasadnień AI) oraz edycja/tworzenie profili z atomowym zapisem do `profiles.json`.
    - **`url [adres]`**: Przechodzi w przeglądarce pod nowy adres URL (lub otwiera przeglądarkę pod tym adresem).

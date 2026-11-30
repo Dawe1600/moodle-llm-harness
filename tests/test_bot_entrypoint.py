@@ -1398,3 +1398,59 @@ def test_bot_main_keeps_plain_cli_when_io_is_injected_even_on_tty(
     logs: list[str] = []
 
     assert bot.main([], input_fn=lambda _prompt: "q", output_fn=logs.append) == 0
+
+
+def test_bot_main_claude_model_menu_offers_sonnet_opus_and_custom(
+    tmp_path: Path,
+    monkeypatch: pytest.MonkeyPatch,
+) -> None:
+    (tmp_path / "profiles.json").write_text(
+        json.dumps({"matma": {"name": "M", "model": "m-agy", "system_prompt": "S."}}),
+        encoding="utf-8",
+    )
+    monkeypatch.chdir(tmp_path)
+    monkeypatch.setattr("shutil.which", lambda name: f"/usr/bin/{name}")
+    monkeypatch.delenv("GEMINI_API_KEY", raising=False)
+    calls: list[str] = []
+
+    class _Page:
+        def extract_questions(self) -> list[Question]:
+            return [Question(index=0, prompt="2+2?", question_type="radio", options=("3", "4"))]
+
+        def apply_answer(self, question: Question, answer: Answer) -> None:
+            pass
+
+        def advance(self) -> NavigationOutcome:
+            return "finished"
+
+        def is_open(self) -> bool:
+            return True
+
+    @contextmanager
+    def _open(start_url: str | None = None) -> Iterator[_Page]:
+        yield _Page()
+
+    class _FakeTransport:
+        def __init__(self, **kwargs: object) -> None:
+            self.model = kwargs["model"]
+
+        def generate(self, request: object) -> str:
+            calls.append(str(self.model))
+            return '{"answer_type": "radio", "selected_indices": [1], "reasoning": "ok"}'
+
+        def reset_session(self) -> None:
+            pass
+
+    monkeypatch.setattr(bot, "open_quiz_page", _open)
+    monkeypatch.setattr(bot, "ClaudeTransport", _FakeTransport)
+
+    # Opus (2), Auto run, custom (3) "c-x", Auto run, quit.
+    commands = iter(["m", "2", "", "m", "3", "c-x", "", "q"])
+    logs: list[str] = []
+    rc = bot.main(
+        ["--backend", "claude"], input_fn=lambda _: next(commands), output_fn=logs.append
+    )
+    assert rc == 0
+    assert calls == ["claude-opus-5-5", "c-x"]
+    joined = "\n".join(logs)
+    assert "claude-sonnet-5-5" in joined and "claude-opus-5-5" in joined
