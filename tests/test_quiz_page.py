@@ -654,3 +654,46 @@ def test_describe_location_reports_url_and_title(browser_page: Page) -> None:
     assert "about:blank" in description
     assert "Mój kurs" in description
     page.context.close()
+
+
+def test_extract_skips_description_info_item_and_keeps_dom_indices(browser_page: Page) -> None:
+    browser_page.set_content(
+        """
+        <div class="que description informationitem">
+          <div class="info"><h3 class="no">Pytanie <span class="qno">info</span></h3></div>
+          <div class="content"><div class="formulation"><div class="qtext">
+            Pytania z modułu: Praca metodą projektu
+          </div></div></div>
+        </div>
+        <div class="que multichoice">
+          <div class="qtext">Do ryzyk komunikacji zaliczamy:</div>
+          <div class="answer">
+            <div class="r0"><input type="checkbox" id="q1_a0" /><label for="q1_a0">a</label></div>
+            <div class="r1"><input type="checkbox" id="q1_a1" /><label for="q1_a1">b</label></div>
+          </div>
+        </div>
+        <div class="que multichoice">
+          <div class="qtext">Kluczowym elementem karty projektu jest:</div>
+          <div class="answer">
+            <div class="r0"><input type="radio" name="q2" id="q2_a0" /><label for="q2_a0">x</label></div>
+            <div class="r1"><input type="radio" name="q2" id="q2_a1" /><label for="q2_a1">y</label></div>
+          </div>
+        </div>
+        """
+    )
+    quiz_page = PlaywrightQuizPage(browser_page)
+
+    questions = quiz_page.extract_questions()
+
+    assert [q.question_type for q in questions] == ["checkbox", "radio"]
+    for question in questions:
+        quiz_page.apply_answer(
+            question,
+            Answer(
+                answer_type=question.question_type or "text",
+                reasoning="",
+                selected_indices=(1,),
+            ),
+        )
+    assert browser_page.locator("#q1_a1").is_checked()
+    assert browser_page.locator("#q2_a1").is_checked()
