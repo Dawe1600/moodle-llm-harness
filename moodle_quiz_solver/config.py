@@ -422,7 +422,7 @@ def _select_backend(
         return "api", None
 
     raise ConfigurationError(
-        "No AI backend available: 'agy'/'claude' not found in PATH and no valid GEMINI_API_KEY configured."
+        "No AI Engine available: 'agy'/'claude' not found in PATH and no valid GEMINI_API_KEY configured."
     )
 
 

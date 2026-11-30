@@ -284,10 +284,14 @@ class Solver:
         self._transport.reset_session()
 
 
+def _app_cache_dir() -> Path:
+    base = os.environ.get("LOCALAPPDATA") or str(Path.home() / ".cache")
+    return Path(base) / "moodle-llm-harness"
+
+
 def default_agy_home() -> Path:
     """Persistent private agy home used for Agy Isolation (outside the repo)."""
-    base = os.environ.get("LOCALAPPDATA") or str(Path.home() / ".cache")
-    return Path(base) / "moodle-llm-harness" / "agy-home"
+    return _app_cache_dir() / "agy-home"
 
 
 def _terminate_process(proc: Any) -> None:
@@ -352,9 +356,21 @@ class SessionCliTransport(ABC):
         """Extra Popen kwargs (e.g. env, cwd) for engine isolation."""
         return {}
 
-    @abstractmethod
+    # Envelope text field used when `structured_output` is absent (None = no fallback).
+    text_fallback_field: str | None = None
+
     def _parse_payload(self, envelope: Mapping[str, Any]) -> str:
-        """Return the answer payload from a decoded JSON envelope."""
+        """Return `structured_output` (object or non-empty string), else the text field."""
+        structured = envelope.get("structured_output")
+        if isinstance(structured, Mapping):
+            return json.dumps(structured, ensure_ascii=False)
+        if isinstance(structured, str) and structured.strip():
+            return structured
+        if self.text_fallback_field is not None:
+            text = envelope.get(self.text_fallback_field)
+            if isinstance(text, str) and text.strip():
+                return text
+        raise SolverError(f"{self.engine_label} returned an empty response envelope.")
 
     def _build_prompt(
         self,
@@ -526,6 +542,7 @@ class AgyTransport(SessionCliTransport):
 
     engine_label = "agy CLI"
     session_id_field = "conversation_id"
+    text_fallback_field = "response"
 
     def __init__(
         self,
@@ -596,24 +613,10 @@ class AgyTransport(SessionCliTransport):
         env["HOME"] = str(self._home_dir)
         return {"env": env, "cwd": str(workdir)}
 
-    def _parse_payload(self, envelope: Mapping[str, Any]) -> str:
-        structured = envelope.get("structured_output")
-        if isinstance(structured, Mapping):
-            return json.dumps(structured, ensure_ascii=False)
-        if isinstance(structured, str) and structured.strip():
-            return structured
-
-        response = envelope.get("response")
-        if isinstance(response, str) and response.strip():
-            return response
-
-        raise SolverError("agy CLI returned an empty response envelope.")
-
 
 def default_claude_workdir() -> Path:
     """Empty private working directory for Claude Code calls (outside the repo)."""
-    base = os.environ.get("LOCALAPPDATA") or str(Path.home() / ".cache")
-    return Path(base) / "moodle-llm-harness" / "claude-workdir"
+    return _app_cache_dir() / "claude-workdir"
 
 
 _CLAUDE_TOOLS: tuple[str, ...] = ("Read", "Glob", "Grep")
@@ -624,6 +627,7 @@ class ClaudeTransport(SessionCliTransport):
 
     engine_label = "Claude Code"
     session_id_field = "session_id"
+    text_fallback_field = "result"
     system_prompt_in_prompt = False
 
     def __init__(
@@ -729,18 +733,6 @@ class ClaudeTransport(SessionCliTransport):
                 return 1, stdout, message
         return returncode, stdout, stderr
 
-    def _parse_payload(self, envelope: Mapping[str, Any]) -> str:
-        structured = envelope.get("structured_output")
-        if isinstance(structured, Mapping):
-            return json.dumps(structured, ensure_ascii=False)
-        if isinstance(structured, str) and structured.strip():
-            return structured
-
-        result = envelope.get("result")
-        if isinstance(result, str) and result.strip():
-            return result
-
-        raise SolverError("Claude Code returned an empty response envelope.")
 
 
 def _import_genai_modules() -> tuple[Any, Any]:

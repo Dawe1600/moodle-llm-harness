@@ -250,6 +250,7 @@ def _handle_backend_switch(
     for idx, (kind, _label) in enumerate(BACKEND_CHOICES, start=1):
         if normalized in (str(idx), kind):
             target = kind
+            break
     if target is None:
         renderer.clear()
         renderer.render_message("Nieprawidłowy wybór silnika AI.")
