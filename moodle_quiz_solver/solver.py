@@ -2,7 +2,9 @@
 
 from __future__ import annotations
 
+import csv
 import importlib
+import io
 import json
 import os
 import re
@@ -19,6 +21,7 @@ from typing import Any, Protocol, TypeVar, cast, runtime_checkable
 from moodle_quiz_solver.cancellation import Cancellation
 from moodle_quiz_solver.config import CLAUDE_DEFAULT_MODEL, CLAUDE_OPUS_MODEL
 from moodle_quiz_solver.domain import (
+    SPREADSHEET_MATERIAL_SUFFIXES,
     SUPPORTED_MATERIAL_SUFFIXES,
     Answer,
     AnswerType,
@@ -218,7 +221,12 @@ def _build_question_prompt(question: Question) -> str:
 
 
 def _slot_mismatch(question: Question, answer: Answer) -> str | None:
-    """Describe an Answer that fills more fields than the Question has, else None."""
+    """Describe an Answer that fills more fields than the Question has or leaves one empty."""
+    if question.question_type == "text" and not any(t.strip() for t in answer.text_answers):
+        return (
+            "text_answers jest puste lub zawiera tylko puste pola. Podaj konkretną wartość; "
+            "jeśli brakuje danych, poszukaj ich w materiałach źródłowych."
+        )
     if question.question_type == "text" and len(answer.text_answers) > question.slot_count:
         return (
             f"text_answers ma {len(answer.text_answers)} element(y), a pytanie ma tylko "
@@ -232,6 +240,31 @@ def _slot_mismatch(question: Question, answer: Answer) -> str | None:
     return None
 
 
+def spreadsheet_to_csv_text(path: Path) -> str:
+    """Render every sheet of an .xlsx workbook as CSV, with a header line per sheet.
+
+    Cells keep the values Excel last calculated, so formulas appear as their results.
+    """
+    from openpyxl import load_workbook
+
+    try:
+        workbook = load_workbook(path, read_only=True, data_only=True)
+    except Exception as exc:  # openpyxl raises many unrelated types for unreadable files
+        raise SolverError(f"Nie udało się odczytać arkusza '{path.name}': {exc}") from exc
+    buffer = io.StringIO()
+    writer = csv.writer(buffer, lineterminator="\n")
+    try:
+        for sheet in workbook.worksheets:
+            buffer.write(f"# Arkusz: {sheet.title}\n")
+            for row in sheet.iter_rows(values_only=True):
+                if all(cell is None for cell in row):
+                    continue
+                writer.writerow("" if cell is None else cell for cell in row)
+    finally:
+        workbook.close()
+    return buffer.getvalue()
+
+
 class Solver:
     """Deep quiz solver orchestrating Reference Material caching, prompting, and validation."""
 
@@ -240,10 +273,13 @@ class Solver:
         profile: SubjectProfile,
         transport: ModelTransport,
         cancellation: Cancellation | None = None,
+        *,
+        converted_materials_dir: Path | None = None,
     ) -> None:
         self._profile = profile
         self._transport = transport
         self._cancellation = cancellation
+        self._converted_materials_dir = converted_materials_dir
         self._cached_materials: tuple[ReferenceMaterial, ...] | None = None
 
     def _load_materials(self) -> tuple[ReferenceMaterial, ...]:
@@ -259,12 +295,23 @@ class Solver:
                 continue
             if suffix == ".pdf":
                 loaded.append(ReferenceMaterial(path=path, raw_bytes=path.read_bytes()))
+            elif suffix in SPREADSHEET_MATERIAL_SUFFIXES:
+                loaded.append(self._convert_spreadsheet(path))
             else:
                 loaded.append(
                     ReferenceMaterial(path=path, content=path.read_text(encoding="utf-8"))
                 )
         self._cached_materials = tuple(loaded)
         return self._cached_materials
+
+    def _convert_spreadsheet(self, path: Path) -> ReferenceMaterial:
+        """Turn a workbook into CSV text saved on disk, since CLI engines cannot read .xlsx."""
+        content = spreadsheet_to_csv_text(path)
+        target_dir = self._converted_materials_dir or app_cache_dir() / "converted-materials"
+        target_dir.mkdir(parents=True, exist_ok=True)
+        csv_path = target_dir / f"{path.stem}.csv"
+        csv_path.write_text(content, encoding="utf-8", newline="")
+        return ReferenceMaterial(path=csv_path, content=content)
 
     def solve(self, question: Question) -> Answer:
         """Solve a single Question using cached Reference Materials and the ModelTransport."""

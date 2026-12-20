@@ -93,7 +93,7 @@ Ostatnio wybrany silnik i model Claude bot zapisuje w pliku `state.json` w katal
 
 ## 4. Profile przedmiotów i materiały referencyjne
 
-Profil przedmiotu (Subject Profile) to nazwa, model, instrukcja systemowa i lista materiałów referencyjnych (Reference Materials) — wykładów lub notatek (`.pdf`, `.md`, `.txt`), na których model opiera odpowiedzi w pierwszej kolejności. Profile żyją w pliku `profiles.json`, który jest w `.gitignore`, żeby Twoje lokalne ścieżki nie trafiały do repozytorium. Bez tego pliku bot startuje z jednym profilem `Ogólny`.
+Profil przedmiotu (Subject Profile) to nazwa, model, instrukcja systemowa i lista materiałów referencyjnych (Reference Materials) — wykładów, notatek lub danych do zadań (`.pdf`, `.md`, `.txt`, `.csv`, `.xlsx`), na których model opiera odpowiedzi w pierwszej kolejności. Arkusz `.xlsx` bot zamienia na tekst CSV (wszystkie arkusze, wartości policzone przez Excela) i zapisuje w katalogu cache aplikacji, bo silniki CLI nie czytają plików Excela. Jeśli quiz odsyła do pliku z danymi na stronie kursu (np. „plik XLS jest dostępny poniżej tego Quizu”), pobierz go i podepnij do profilu. Stary format `.xls` zapisz najpierw jako `.xlsx`. Profile żyją w pliku `profiles.json`, który jest w `.gitignore`, żeby Twoje lokalne ścieżki nie trafiały do repozytorium. Bez tego pliku bot startuje z jednym profilem `Ogólny`.
 
 Najprościej skopiować przykład (`copy profiles.example.json profiles.json` na Windows, `cp profiles.example.json profiles.json` na Linuksie/macOS) albo utworzyć profil w edytorze w panelu (`n`). Schemat:
 
