@@ -329,7 +329,9 @@ class PlaywrightQuizPage:
         return None
 
     def _extract_question(self, index: int, container: Locator) -> Question:
-        qtext_loc = container.locator(".qtext")
+        # Question HTML pasted by teachers can nest a `.qtext` inside Moodle's own;
+        # the outermost (first in document order) already contains all of it.
+        qtext_loc = container.locator(".qtext").first
         prompt = qtext_loc.inner_text().strip() if qtext_loc.count() > 0 else ""
         images: list[bytes] = []
         if qtext_loc.count() > 0:
