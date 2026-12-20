@@ -697,3 +697,29 @@ def test_extract_skips_description_info_item_and_keeps_dom_indices(browser_page:
         )
     assert browser_page.locator("#q1_a1").is_checked()
     assert browser_page.locator("#q2_a1").is_checked()
+
+
+def test_extract_handles_nested_qtext_from_pasted_question_html(browser_page: Page) -> None:
+    browser_page.set_content(
+        """
+        <div class="que numerical">
+          <div class="content"><div class="formulation clearfix">
+            <div class="qtext"><div class="clearfix"><div class="qtext">
+              <p>Jaką wartość przyjmuje test istotności (t)?</p>
+              <img alt="wykres" width="4" height="4"
+                   src="data:image/png;base64,iVBORw0KGgoAAAANSUhEUgAAAAEAAAABCAYAAAAfFcSJAAAADUlEQVR42mP8z8BQDwAEhQGAhKmMIQAAAABJRU5ErkJggg==" />
+            </div></div></div>
+            <div class="ablock"><span class="answer"><input type="text" name="q12" id="q12" /></span></div>
+          </div></div>
+        </div>
+        """
+    )
+    quiz_page = PlaywrightQuizPage(browser_page)
+
+    questions = quiz_page.extract_questions()
+
+    assert len(questions) == 1
+    question = questions[0]
+    assert question.question_type == "text"
+    assert "Jaką wartość przyjmuje test istotności (t)?" in question.prompt
+    assert len(question.image_bytes) == 1
