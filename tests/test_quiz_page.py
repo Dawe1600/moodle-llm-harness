@@ -723,3 +723,32 @@ def test_extract_handles_nested_qtext_from_pasted_question_html(browser_page: Pa
     assert question.question_type == "text"
     assert "Jaką wartość przyjmuje test istotności (t)?" in question.prompt
     assert len(question.image_bytes) == 1
+
+
+def test_extract_numerical_question_with_digit_mask_has_single_text_slot(
+    browser_page: Page,
+) -> None:
+    # Minimised from a real Moodle "numerical" question: the "_ , _" mask is prompt text,
+    # not separate inputs, so the Question must report exactly one text slot.
+    browser_page.set_content(
+        """
+        <div class="que numerical deferredfeedback notyetanswered">
+          <div class="content"><div class="formulation clearfix">
+            <div class="qtext"><div class="clearfix">
+              <p>wprowadź wyniki (używając tyle cyfr po przecinku ile pustych pól widzisz):</p>
+              <table><tr><td>średnia (Mean)</td><td>_ , _ lat</td></tr></table>
+            </div></div>
+            <div class="ablock"><label for="q12_answer">Odpowiedź:</label>
+              <span class="answer"><input type="text" name="q12_answer" id="q12_answer" /></span>
+            </div>
+          </div></div>
+        </div>
+        """
+    )
+
+    questions = PlaywrightQuizPage(browser_page).extract_questions()
+
+    assert len(questions) == 1
+    assert questions[0].question_type == "text"
+    assert questions[0].slot_count == 1
+    assert "_ , _ lat" in questions[0].prompt

@@ -201,13 +201,35 @@ def _build_question_prompt(question: Question) -> str:
         parts.append(f"Dostępne opcje:\n{option_lines}")
     if question.question_type is not None:
         parts.append(f"Oczekiwany typ odpowiedzi (answer_type): {question.question_type}")
-    if question.slot_count > 1:
+    if question.question_type == "text":
+        parts.append(
+            f"Liczba pól odpowiedzi: {question.slot_count}\n"
+            f"Pole text_answers musi mieć dokładnie {question.slot_count} element(y), po jednym "
+            "na pole. Znaki podkreślenia w treści (np. „_ , _”) pokazują format cyfr w jednym "
+            "polu, a nie osobne pola."
+        )
+    elif question.slot_count > 1:
         parts.append(f"Liczba pól odpowiedzi: {question.slot_count}")
     parts.append(
         "Zwróć wynik wyłącznie w formacie JSON zgodnym ze schematem:\n"
         + json.dumps(ANSWER_SCHEMA, ensure_ascii=False)
     )
     return "\n\n".join(parts)
+
+
+def _slot_mismatch(question: Question, answer: Answer) -> str | None:
+    """Describe an Answer that fills more fields than the Question has, else None."""
+    if question.question_type == "text" and len(answer.text_answers) > question.slot_count:
+        return (
+            f"text_answers ma {len(answer.text_answers)} element(y), a pytanie ma tylko "
+            f"{question.slot_count} pole(a) tekstowe."
+        )
+    if question.question_type == "select" and len(answer.selected_options) > question.slot_count:
+        return (
+            f"selected_options ma {len(answer.selected_options)} element(y), a pytanie ma tylko "
+            f"{question.slot_count} list(y) rozwijane."
+        )
+    return None
 
 
 class Solver:
@@ -256,8 +278,23 @@ class Solver:
             materials=materials,
             images=question.image_bytes,
         )
-        raw_response = self._transport.generate(request)
-        return _parse_answer(raw_response)
+        answer = _parse_answer(self._transport.generate(request))
+        problem = _slot_mismatch(question, answer)
+        if problem is None:
+            return answer
+
+        _check_cancelled(self._cancellation)
+        retry = TransportRequest(
+            prompt=f"POPRAW ODPOWIEDŹ: {problem}\n\n{prompt}",
+            system_prompt=request.system_prompt,
+            materials=request.materials,
+            images=request.images,
+        )
+        answer = _parse_answer(self._transport.generate(retry))
+        problem = _slot_mismatch(question, answer)
+        if problem is not None:
+            raise SolverError(problem)
+        return answer
 
     def warm_up(self) -> bool:
         """Run a Session Warm-up; return False when the transport has no conversation to warm.

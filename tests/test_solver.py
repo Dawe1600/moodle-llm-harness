@@ -152,7 +152,9 @@ def test_solver_normalizes_text_answers_and_legacy_text_answer(
     transport = FakeTransport([json.dumps(payload)])
     solver = Solver(_make_profile(), transport)
 
-    answer = solver.solve(Question(index=0, prompt="Wpisz wynik", question_type="text"))
+    answer = solver.solve(
+        Question(index=0, prompt="Wpisz wynik", question_type="text", slot_count=2)
+    )
 
     assert answer.text_answers == expected_text_answers
 
@@ -817,3 +819,47 @@ def test_agy_without_home_dir_inherits_user_environment() -> None:
 
     assert seen_kwargs[0].get("env") is None
     assert seen_kwargs[0].get("cwd") is None
+
+
+# Moodle "numerical" question from a real attempt: one text input, but the prompt shows a
+# digit mask ("_ , _ lat") and asks for "tyle cyfr po przecinku ile pustych pól widzisz".
+_DIGIT_MASK_PROMPT = (
+    "Wprowadź jakie otrzymałeś wyniki dla PRÓBY 80 samochodów "
+    "(używając tyle cyfr po przecinku ile pustych pól widzisz):\n"
+    "średnia (Mean)\t_ , _ lat"
+)
+
+
+def test_solver_tells_model_the_slot_count_even_for_a_single_text_field() -> None:
+    ok = json.dumps({"answer_type": "text", "text_answers": ["4,3"], "reasoning": "r"})
+    transport = FakeTransport([ok])
+
+    Solver(_make_profile(), transport).solve(
+        Question(index=0, prompt=_DIGIT_MASK_PROMPT, question_type="text", slot_count=1)
+    )
+
+    assert "Liczba pól odpowiedzi: 1" in transport.requests[0].prompt
+
+
+def test_solver_reasks_when_model_splits_one_text_field_into_several_answers() -> None:
+    split = json.dumps({"answer_type": "text", "text_answers": ["4", "3"], "reasoning": "r"})
+    fixed = json.dumps({"answer_type": "text", "text_answers": ["4,3"], "reasoning": "r"})
+    transport = FakeTransport([split, fixed])
+
+    answer = Solver(_make_profile(), transport).solve(
+        Question(index=0, prompt=_DIGIT_MASK_PROMPT, question_type="text", slot_count=1)
+    )
+
+    assert answer.text_answers == ("4,3",)
+    assert len(transport.requests) == 2
+    assert "Liczba pól odpowiedzi: 1" in transport.requests[1].prompt
+
+
+def test_solver_raises_when_model_keeps_returning_too_many_text_answers() -> None:
+    split = json.dumps({"answer_type": "text", "text_answers": ["4", "3"], "reasoning": "r"})
+    transport = FakeTransport([split, split])
+
+    with pytest.raises(SolverError, match="text_answers"):
+        Solver(_make_profile(), transport).solve(
+            Question(index=0, prompt=_DIGIT_MASK_PROMPT, question_type="text", slot_count=1)
+        )
