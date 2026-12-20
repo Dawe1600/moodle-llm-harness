@@ -8,7 +8,14 @@ from typing import Literal
 
 BackendKind = Literal["agy", "claude", "api"]
 AnswerType = Literal["radio", "checkbox", "text", "select"]
-SUPPORTED_MATERIAL_SUFFIXES: tuple[str, ...] = (".pdf", ".md", ".txt")
+SPREADSHEET_MATERIAL_SUFFIXES: tuple[str, ...] = (".xlsx", ".xlsm")
+SUPPORTED_MATERIAL_SUFFIXES: tuple[str, ...] = (
+    ".pdf",
+    ".md",
+    ".txt",
+    ".csv",
+    *SPREADSHEET_MATERIAL_SUFFIXES,
+)
 
 
 @dataclass(frozen=True, slots=True)

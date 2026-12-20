@@ -863,3 +863,69 @@ def test_solver_raises_when_model_keeps_returning_too_many_text_answers() -> Non
         Solver(_make_profile(), transport).solve(
             Question(index=0, prompt=_DIGIT_MASK_PROMPT, question_type="text", slot_count=1)
         )
+
+
+def test_solver_converts_xlsx_material_to_csv_the_model_can_read(tmp_path: Path) -> None:
+    from openpyxl import Workbook
+
+    xlsx_path = tmp_path / "pkp.xlsx"
+    workbook = Workbook()
+    sheet = workbook.active
+    assert sheet is not None
+    sheet.title = "Dane"
+    sheet.append(["rok", "km"])
+    sheet.append([2009, 20361])
+    sheet.append([2010, 20228])
+    workbook.save(xlsx_path)
+    converted_dir = tmp_path / "converted"
+
+    ok = json.dumps({"answer_type": "text", "text_answers": ["ok"], "reasoning": "r"})
+    transport = FakeTransport([ok])
+    solver = Solver(_make_profile((xlsx_path,)), transport, converted_materials_dir=converted_dir)
+
+    solver.solve(Question(index=0, prompt="Q1"))
+
+    (material,) = transport.requests[0].materials
+    assert material.path.suffix == ".csv"
+    assert material.path.parent == converted_dir
+    assert "rok,km" in material.content
+    assert "2009,20361" in material.content
+    assert "2010,20228" in material.content
+    # CLI engines read materials from disk, so the converted file must hold the same text.
+    assert material.path.read_text(encoding="utf-8") == material.content
+
+
+def test_solver_loads_csv_material_as_text(tmp_path: Path) -> None:
+    csv_path = tmp_path / "dane.csv"
+    csv_path.write_text("rok;km\n2009;20361\n", encoding="utf-8")
+    ok = json.dumps({"answer_type": "text", "text_answers": ["ok"], "reasoning": "r"})
+    transport = FakeTransport([ok])
+
+    Solver(_make_profile((csv_path,)), transport).solve(Question(index=0, prompt="Q1"))
+
+    assert transport.requests[0].materials == (
+        ReferenceMaterial(path=csv_path, content="rok;km\n2009;20361\n"),
+    )
+
+
+def test_solver_retries_then_raises_when_model_leaves_text_answer_empty() -> None:
+    empty = json.dumps({"answer_type": "text", "text_answers": [""], "reasoning": "brak danych"})
+    transport = FakeTransport([empty, empty])
+
+    with pytest.raises(SolverError, match="pust"):
+        Solver(_make_profile(), transport).solve(
+            Question(index=0, prompt="Ile km?", question_type="text", slot_count=1)
+        )
+    assert len(transport.requests) == 2
+
+
+def test_solver_accepts_text_answer_filled_after_empty_retry() -> None:
+    empty = json.dumps({"answer_type": "text", "text_answers": ["  "], "reasoning": "r"})
+    fixed = json.dumps({"answer_type": "text", "text_answers": ["-147"], "reasoning": "r"})
+    transport = FakeTransport([empty, fixed])
+
+    answer = Solver(_make_profile(), transport).solve(
+        Question(index=0, prompt="Ile km?", question_type="text", slot_count=1)
+    )
+
+    assert answer.text_answers == ("-147",)
